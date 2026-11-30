@@ -30,6 +30,8 @@ export interface HomeServerVideo {
   thumbnailUrl: string | null;
   hlsUrl: string | null;
   errorMessage: string | null;
+  /** 変換中の進捗 0〜99。取れないときは null/未指定（「変換中…」のまま） */
+  progress?: number | null;
   folderId: string | null;
   createdAt: string;
 }

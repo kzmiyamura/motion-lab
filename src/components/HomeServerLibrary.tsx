@@ -90,7 +90,17 @@ export function HomeServerLibrary({ onOpenInPlayer }: Props) {
     return () => clearInterval(timer);
   }, [latestJobs, videos, loadJobs]);
 
-  const handlePlay = (v: HomeServerVideo) => {
+  // 変換中の動画がある間だけ3秒間隔で一覧を取り直す（進捗%と完了の反映。ジョブ側は触らない）
+  const hasProcessing = videos.some(v => v.status === 'processing');
+  useEffect(() => {
+    if (!hasProcessing || !HOME_SERVER_URL) return;
+    const timer = setInterval(() => {
+      listHomeServerVideos(HOME_SERVER_URL).then(setVideos).catch(() => { /* 次の周期で再試行 */ });
+    }, 3_000);
+    return () => clearInterval(timer);
+  }, [hasProcessing]);
+
+  const handlePlay =(v: HomeServerVideo) => {
     const src = resolveHomeServerUrl(HOME_SERVER_URL, v.hlsUrl);
     if (src) onOpenInPlayer(v.id, v.title, src);
   };
@@ -238,7 +248,7 @@ export function HomeServerLibrary({ onOpenInPlayer }: Props) {
                   />
                 ) : (
                   <div className={styles.thumbPlaceholder}>
-                    {v.status === 'processing' ? '変換中…' : v.status === 'error' ? '⚠ エラー' : ''}
+                    {v.status === 'processing' ? (v.progress != null ? `変換中 ${v.progress}%` : '変換中…') : v.status === 'error' ? '⚠ エラー' : ''}
                   </div>
                 )}
               </div>

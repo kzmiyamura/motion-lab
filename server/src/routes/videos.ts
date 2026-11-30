@@ -36,6 +36,9 @@ const upload = multer({
   limits: { fileSize: 4 * 1024 * 1024 * 1024 }, // 4GB
 });
 
+/** 変換中の動画の進捗（0〜99）。メモリだけで持つ（ディスクには書かない） */
+const conversionProgress = new Map<string, number>();
+
 function toPublicVideo(row: VideoRow) {
   return {
     id: row.id,
@@ -45,6 +48,8 @@ function toPublicVideo(row: VideoRow) {
     thumbnailUrl: row.status === 'ready' ? `/thumbnails/${row.id}.jpg` : null,
     hlsUrl: row.status === 'ready' ? `/hls/${row.id}/playlist.m3u8` : null,
     errorMessage: row.error_message,
+    // 変換中だけ。長さが取れない・まだ始まっていないときは null（フロントは「変換中…」のまま）
+    progress: row.status === 'processing' ? (conversionProgress.get(row.id) ?? null) : null,
     folderId: row.folder_id,
     createdAt: row.created_at,
   };
@@ -63,11 +68,13 @@ function enqueueConversion(id: string, filePath: string): void {
     if (!getVideo(id)) return; // 待っている間に削除された
 
     try {
-      const result = await convertVideo(filePath, path.join(HLS_DIR, id), THUMBNAILS_DIR, id);
+      const result = await convertVideo(filePath, path.join(HLS_DIR, id), THUMBNAILS_DIR, id, pct => conversionProgress.set(id, pct));
       markVideoReady(id, result.durationSec, `/thumbnails/${id}.jpg`, `/hls/${id}/playlist.m3u8`);
       maybeEnqueue(id); // フォルダに指示書があれば解析ジョブを積む
     } catch (err) {
       markVideoError(id, err instanceof Error ? err.message : String(err));
+    } finally {
+      conversionProgress.delete(id);
     }
   });
 }

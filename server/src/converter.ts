@@ -25,9 +25,25 @@ function probeDuration(inputPath: string): Promise<number> {
   });
 }
 
-function toHls(inputPath: string, outDir: string): Promise<void> {
+/** timemark（"HH:MM:SS.xx"）を秒に直す。読めなければ null */
+export function timemarkToSec(tm: string | undefined): number | null {
+  const m = /^(\d+):(\d{2}):(\d{2}(?:\.\d+)?)$/.exec(tm ?? '');
+  return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
+}
+
+/** 変換済みの秒数と元の長さから進捗（0〜99 の整数）。長さが取れないときは null。完了（100）は呼び出し側が決める */
+export function progressPercent(doneSec: number | null, durationSec: number): number | null {
+  if (doneSec === null || !(durationSec > 0)) return null;
+  return Math.max(0, Math.min(99, Math.floor((doneSec / durationSec) * 100)));
+}
+
+function toHls(inputPath: string, outDir: string, durationSec: number, onProgress?: (percent: number) => void): Promise<void> {
   return new Promise((resolve, reject) => {
     ffmpeg(inputPath)
+      .on('progress', p => {
+        const pct = progressPercent(timemarkToSec(p.timemark), durationSec);
+        if (pct !== null) onProgress?.(pct);
+      })
       .videoCodec('libx264')
       .audioCodec('aac')
       .outputOptions([
@@ -61,12 +77,13 @@ export async function convertVideo(
   hlsOutDir: string,
   thumbnailOutDir: string,
   id: string,
+  onProgress?: (percent: number) => void,
 ): Promise<ConvertResult> {
   if (!existsSync(hlsOutDir)) mkdirSync(hlsOutDir, { recursive: true });
   if (!existsSync(thumbnailOutDir)) mkdirSync(thumbnailOutDir, { recursive: true });
 
   const durationSec = await probeDuration(inputPath);
-  await toHls(inputPath, hlsOutDir);
+  await toHls(inputPath, hlsOutDir, durationSec, onProgress);
   const thumbnailFilename = `${id}.jpg`;
   await extractThumbnail(inputPath, durationSec, thumbnailOutDir, thumbnailFilename);
 

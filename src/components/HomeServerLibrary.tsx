@@ -100,7 +100,7 @@ export function HomeServerLibrary({ onOpenInPlayer }: Props) {
     return () => clearInterval(timer);
   }, [hasProcessing]);
 
-  const handlePlay =(v: HomeServerVideo) => {
+  const handlePlay = (v: HomeServerVideo) => {
     const src = resolveHomeServerUrl(HOME_SERVER_URL, v.hlsUrl);
     if (src) onOpenInPlayer(v.id, v.title, src);
   };

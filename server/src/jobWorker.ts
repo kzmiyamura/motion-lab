@@ -24,6 +24,7 @@ import { runClaude, runClaudeAnchorReport,ClaudeAuthError, ClaudeRateLimitError 
 import { judgeTurns } from './turnJudge.js';
 import { segmentFinishNote } from './segmentFinish.js';
 import { writeHandLeadIn } from './handLeadIn.js';
+import { claudeFraction, clearJobProgress, parseProgressLine, setJobProgress } from './jobProgress.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const JOBS_DIR = path.resolve(__dirname, '../storage/analysis-jobs');
@@ -70,6 +71,7 @@ async function tick(): Promise<void> {
   const job = claimNextJob();
   if (!job) return;
   busy = true;
+  setJobProgress(job.id, 'cv', 0);
   try {
     await runJob(job);
   } catch (e) {
@@ -77,6 +79,7 @@ async function tick(): Promise<void> {
     markJobError(job.id, `[WORKER] ${e instanceof Error ? e.message : String(e)}`);
   } finally {
     busy = false;
+    clearJobProgress(job.id); // 終わった（done / error / 再試行待ち）ジョブの % は持たない
   }
 }
 
@@ -99,11 +102,21 @@ async function transcodeDebugVideo(rawPath: string, outPath: string, signal: Abo
 }
 
 /** Pythonスクリプトを実行して終了を待つ。exit≠0 / タイムアウトで reject */
-function runPython(args: string[], signal: AbortSignal): Promise<void> {
+function runPython(args: string[], signal: AbortSignal, onProgress?: (frac: number) => void): Promise<void> {
   return new Promise((resolve, reject) => {
     const proc = spawnPython(PYTHON_BIN, args, { signal });
     let stderr = '';
-    proc.stderr.on('data', d => { stderr += d.toString(); });
+    let partial = '';
+    proc.stderr.on('data', d => {
+      const s = d.toString();
+      if (onProgress) {
+        const lines = (partial + s).split(/\r?\n/);
+        partial = lines.pop() ?? '';
+        for (const l of lines) { const f = parseProgressLine(l); if (f !== null) onProgress(f); }
+      }
+      // 進捗行はエラー文に混ぜない（末尾 2000 字を見るので、長い骨格抽出で本物のエラーが押し出される）
+      stderr += s.replace(/^PROGRESS \d+\/\d+\r?\n/gm, '');
+    });
     proc.on('error', err => reject(new Error(`python起動失敗: ${err.message}`)));
     proc.on('exit', code => {
       if (code === 0) resolve();
@@ -195,7 +208,7 @@ export async function runJob(job: AnalysisJobRow): Promise<void> {
   try {
     for (const step of preset.cvSteps) {
       const scriptPath = path.resolve(__dirname, '../analysis', step.script);
-      await runPython([scriptPath, ...step.args(ctx)], signal);
+      await runPython([scriptPath, ...step.args(ctx)], signal, f => setJobProgress(job.id, 'cv', f));
     }
     // 左右の入れ替わり（CBL）とターンの前後だけ 25〜30fps で骨格を取り直し、イベントの時刻・回転を決め直す
     // （refine_events.py。10fps の入れ替わりは本当の通過から 0〜1 秒遅れて揺れ、無音の動画のカウントがずれる）。
@@ -258,6 +271,7 @@ export async function runJob(job: AnalysisJobRow): Promise<void> {
       }
     }
 
+    setJobProgress(job.id, 'strips');
     const extractScript = path.resolve(__dirname, '../analysis/extract_keyframes.py');
     // contested 区間があれば各区間の {始点・中間・終点} のキーフレームを書き出す（Claude 裁定用）
     const contested = readContested(ctx.measurementsPath);
@@ -286,6 +300,7 @@ export async function runJob(job: AnalysisJobRow): Promise<void> {
       await runPython([stripScript, ctx.videoPath, keyframesDir, tracksArg, ...specs], signal);
     }
     // ROIデバッグ動画・骨格人形動画（mp4v）をブラウザ再生可能な H.264 へ変換
+    setJobProgress(job.id, 'debug');
     if (preset.stages.debugVideos) {
       await transcodeDebugVideo(ctx.debugVideoRawPath, path.join(outDir, 'debug_roi.mp4'), signal);
       await transcodeDebugVideo(ctx.skeletonVideoRawPath, path.join(outDir, 'skeleton.mp4'), signal);
@@ -299,7 +314,9 @@ export async function runJob(job: AnalysisJobRow): Promise<void> {
   // 4. Claude 判断（詳細設計 §6。CV計測を踏まえて contested を裁定しレポートを書く）
   if (preset.useClaude) {
     try {
+      setJobProgress(job.id, 'claude');
       const r = await runClaude(jobDir, job.spec_snapshot, signal, {
+        onImageProgress: (read, total) => setJobProgress(job.id, 'claude', claudeFraction(read, total)),
         promptFile: preset.promptFile, copySalsaKnowledge: preset.copySalsaKnowledge,
         digest: preset.cvSteps.some(s => s.script === 'analyze_pair.py'),
       });
@@ -311,9 +328,11 @@ export async function runJob(job: AnalysisJobRow): Promise<void> {
         finishNote = segmentFinishNote(path.join(jobDirOf(job.id), 'out', 'finish-summary.json'));
       }
       if (r.resultJson) {
+        setJobProgress(job.id, 'moveFrames');
         if (preset.stages.normalizeRoutine) normalized = await normalizeRoutine(job.id, ctx, signal, preset.defaultOnBeat);
         if (preset.stages.moveFrames) await makeMoveFrames(job.id, ctx, signal);
       }
+      setJobProgress(job.id, 'report');
       const reportBody = preset.stages.sceneFrames ? await withSceneFrames(job.id, ctx, r.reportMd, signal) : r.reportMd;
       const reportMd = reportBody + finishNote + debugVideoSection(job.id);
       const resultJson = normalized ?? rawResult

@@ -82,11 +82,11 @@ export function HomeServerLibrary({ onOpenInPlayer }: Props) {
     return () => { cancelled = true; };
   }, [activeFolderId, specOpen]);
 
-  // queued / running のジョブがある間だけ10秒間隔でポーリング
+  // queued / running のジョブがある間だけ5秒間隔でポーリング（進捗%・順番の更新）
   useEffect(() => {
     const active = Object.values(latestJobs).some(s => s && (s.latest.status === 'queued' || s.latest.status === 'running'));
     if (!active) return;
-    const timer = setInterval(() => { void loadJobs(videos); }, 10_000);
+    const timer = setInterval(() => { void loadJobs(videos); }, 5_000);
     return () => clearInterval(timer);
   }, [latestJobs, videos, loadJobs]);
 
@@ -283,8 +283,8 @@ export function HomeServerLibrary({ onOpenInPlayer }: Props) {
                       </>
                     );
                   }
-                  if (j.status === 'queued') return <p className={styles.jobBadge}>⏳ 解析待ち</p>;
-                  if (j.status === 'running') return <p className={styles.jobBadge}>🔬 解析中…</p>;
+                  if (j.status === 'queued') return <p className={styles.jobBadge}>⏳ 解析待ち{j.queueAhead ? `（あと${j.queueAhead}件）` : ''}</p>;
+                  if (j.status === 'running') return <p className={styles.jobBadge}>🔬 解析中{j.progress != null ? ` ${j.progress}%` : '…'}</p>;
                   return <p className={styles.jobBadgeError} title={j.errorMessage ?? undefined}>⚠ 解析失敗</p>;
                 })()}
               </div>

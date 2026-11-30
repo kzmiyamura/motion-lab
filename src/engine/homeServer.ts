@@ -344,6 +344,10 @@ export interface AnalysisJob {
   errorMessage: string | null;
   createdAt: string;
   finishedAt: string | null;
+  /** 実行中の進捗 0〜99（取れなければ null/未指定） */
+  progress?: number | null;
+  /** 待ちのとき、先に処理される件数（実行中 + 先に積まれた待ち） */
+  queueAhead?: number | null;
 }
 
 export interface AnalysisJobDetail extends AnalysisJob {
@@ -420,8 +424,8 @@ export function isRateLimitError(message: string | null): boolean {
  * 最新ジョブ自体が成功なら null
  */
 export function staleReportNote(latest: AnalysisJob): string | null {
-  if (latest.status === 'queued') return '再解析待ち（前回の結果を表示中）';
-  if (latest.status === 'running') return '再解析中…（前回の結果を表示中）';
+  if (latest.status === 'queued') return `再解析待ち${latest.queueAhead ? `（あと${latest.queueAhead}件）` : ''}（前回の結果を表示中）`;
+  if (latest.status === 'running') return `再解析中${latest.progress != null ? ` ${latest.progress}%` : '…'}（前回の結果を表示中）`;
   if (latest.status === 'error') {
     return isRateLimitError(latest.errorMessage)
       ? '再解析は上限で失敗（前回の結果を表示中）'

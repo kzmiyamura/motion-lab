@@ -2967,6 +2967,8 @@ def main():
     frame_size = None
     frame_idx = 0
     sampled = 0
+    frame_total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    sampled_seen = 0
     prev_slots = [None, None]
     person_frames = []   # persons 配列（出力用）
     contest_frames = []  # contested 抽出用の軽量列
@@ -2994,6 +2996,11 @@ def main():
         if frame_idx % frame_interval != 0:
             frame_idx += 1
             continue
+
+        # 進捗（サーバーが stderr の "PROGRESS 処理済み/全体" を読んでカードの % にする。結果には影響しない）
+        if frame_total > 0 and sampled_seen % 15 == 0:
+            print(f"PROGRESS {min(frame_idx, frame_total)}/{frame_total}", file=sys.stderr, flush=True)
+        sampled_seen += 1
 
         t_sec = clock.time(frame_idx)
         if lead_skip_until is not None and t_sec < lead_skip_until:

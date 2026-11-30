@@ -471,6 +471,21 @@ export interface RunClaudeOptions {
   copySalsaKnowledge?: boolean;
   /** out/digest.json を作って渡すか（省略時 true。measurements.json の形が salsa-pair 専用なので general は false） */
   digest?: boolean;
+  /** 実行中に画像を読んだ枚数（読んだ / 全部）を数秒おきに知らせる。表示用。失敗しても解析には影響しない */
+  onImageProgress?: (read: number, total: number) => void;
+}
+
+/** 実行中のセッションログ（作業場所ごとに 1 本）を探して、読んだ画像の枚数を数える。見つからなければ null */
+export function countImageReadsLive(workDir: string, projectsDir = path.join(os.homedir(), '.claude', 'projects')): number | null {
+  try {
+    for (const dir of [workDir.replace(/[^a-zA-Z0-9]/g, '-'), workDir.replace(/[:\\/]/g, '-')]) {
+      const d = path.join(projectsDir, dir);
+      if (!existsSync(d)) continue;
+      const f = readdirSync(d).find(n => n.endsWith('.jsonl'));
+      if (f) return countImageReads(readFileSync(path.join(d, f), 'utf-8'));
+    }
+  } catch { /* noop */ }
+  return null;
 }
 
 /**
@@ -534,7 +549,18 @@ export function runClaude(jobDir: string, specMarkdown: string, signal: AbortSig
     proc.stdin.write(promptText);
     proc.stdin.end();
 
+    // 表示用の進捗: 5 秒おきにセッションログから読んだ画像の枚数を数える（Claude は追加で呼ばない。ファイルを読むだけ）
+    let imgTimer: NodeJS.Timeout | undefined;
+    if (opts.onImageProgress && imageCount > 0) {
+      imgTimer = setInterval(() => {
+        const n = countImageReadsLive(workDir);
+        if (n !== null) opts.onImageProgress!(n, imageCount);
+      }, 5000);
+      imgTimer.unref();
+    }
+
     proc.on('error', err => {
+      clearInterval(imgTimer);
       removeWorkdir(workDir);
       reject(new ClaudeAuthError(
         `claude CLI を起動できません（未インストールの可能性）: ${err.message}。` +
@@ -543,6 +569,7 @@ export function runClaude(jobDir: string, specMarkdown: string, signal: AbortSig
     });
 
     proc.on('exit', code => {
+      clearInterval(imgTimer);
       collectOutputs(workDir, jobDir);
       removeWorkdir(workDir);
       // リトライでも 1 回ずつ記録する（失敗終了でもエンベロープが読めれば残す）

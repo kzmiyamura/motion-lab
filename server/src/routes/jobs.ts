@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { getJob, type AnalysisJobRow } from '../db.js';
+import { getJob, jobsAheadOf, type AnalysisJobRow } from '../db.js';
+import { getJobProgress } from '../jobProgress.js';
 import { jobDirOf } from '../jobWorker.js';
 import { readClaudeUsageTotal } from '../claudeUsage.js';
 
@@ -13,6 +14,10 @@ export function toPublicJob(row: AnalysisJobRow) {
     errorMessage: row.error_message,
     createdAt: row.created_at,
     finishedAt: row.finished_at,
+    // 実行中だけ 0〜99（メモリの値。段階の重みは jobProgress.ts）。取れなければ null
+    progress: row.status === 'running' ? getJobProgress(row.id) : null,
+    // 待ちのときだけ「あとN件」（実行中 + 先に積まれた待ち）
+    queueAhead: row.status === 'queued' ? jobsAheadOf(row) : null,
   };
 }
 

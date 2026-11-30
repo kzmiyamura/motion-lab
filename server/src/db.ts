@@ -226,6 +226,15 @@ export function enqueueAnalysisJob(videoId: string, folderId: string, preset: st
   return id;
 }
 
+/** このジョブより先に処理される件数（実行中 + 先に積まれた待ち）。表示用の「あとN件」 */
+export function jobsAheadOf(row: AnalysisJobRow): number {
+  const r = db.prepare(
+    `SELECT COUNT(*) AS n FROM analysis_jobs
+     WHERE id != ? AND (status = 'running' OR (status = 'queued' AND created_at < ?))`,
+  ).get(row.id, row.created_at) as unknown as { n: number };
+  return r.n;
+}
+
 /** queued かつリトライ待機が明けている最古1件を running にして返す。無ければ undefined */
 export function claimNextJob(): AnalysisJobRow | undefined {
   const now = new Date().toISOString();

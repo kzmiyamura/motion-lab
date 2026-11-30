@@ -5,6 +5,7 @@
 | [on2-timing-and-terms.md](on2-timing-and-terms.md) | On2（ET2）の拍・用語・インサイド/アウトサイドの定義・回転数と所要拍・解析への示唆（§8） |
 | [move-dictionary.md](move-dictionary.md) | 171 技の辞書（ホールド・On2 カウント・経路・回転・映像の手がかり）と紛らわしい 28 組 |
 | [video-analysis-cues.md](video-analysis-cues.md) | 映像（単眼・低 fps）で技・拍を読む手がかり |
+| [count-sheet-steps-and-instruments.md](count-sheet-steps-and-instruments.md) | 紙のカウント表の書き起こし: NY On2 / LA On1 / Cuban On1 の男女の足運び（1〜8 の左右・前後）、クラーベ（2-3）、コンガ・ボンゴ・ティンバレス・マラカス・ギロの打ち方。読めない所は「判読不可」 |
 
 使われ方:
 

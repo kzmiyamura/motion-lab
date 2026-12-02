@@ -2,6 +2,10 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Hls from 'hls.js';
 import { useLoadProgress } from '../hooks/useLoadProgress';
+import { useWideScreen } from '../hooks/useWideScreen';
+import {
+  abLoopStep, initialControlsMode, nextMiniRate, readControlsMode, saveControlsMode, shortTime, type ControlsMode,
+} from '../engine/miniControls';
 import { loadLabel } from '../engine/loadProgress';
 import { requestDriveToken, revokeDriveToken, getStoredToken } from '../engine/googleAuth';
 import { listMediaFiles, fetchFileBlob, findOrCreateFolder, uploadFileResumable, createPublicPermission, type DriveFile, type UploadStats } from '../engine/googleDrive';
@@ -80,6 +84,11 @@ function fmtEta(sec: number): string {
   return `残り約${(sec / 3600).toFixed(1)}時間`;
 }
 
+/** localStorage（プライベートモードなどでアクセス自体が例外になる環境では null） */
+function browserStorage(): Storage | null {
+  try { return window.localStorage; } catch { return null; }
+}
+
 export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSourceConsumed }: Props) {
   const navigate = useNavigate();
   const [subTab, setSubTab] = useState<'local' | 'drive'>('local');
@@ -110,6 +119,11 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(false);
   const [isMirrored, setIsMirrored] = useState(false);
+  // コントロールの「ミニ / フル」。選んだほうを覚える。初期値は携帯幅（縦横とも）ならミニ、PC 幅はフル
+  const wideScreen = useWideScreen();
+  const [controlsMode, setControlsModeState] = useState<ControlsMode>(() =>
+    initialControlsMode(readControlsMode(browserStorage()), wideScreen));
+  const chooseControlsMode = (m: ControlsMode) => { setControlsModeState(m); saveControlsMode(browserStorage(), m); };
 
   // Local stored files
   const [storedFiles, setStoredFiles] = useState<StoredFile[]>([]);
@@ -963,12 +977,76 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
     }
   };
 
+  // ── ミニコントロール（よく使うものだけ。状態・処理はフルと同じものを使う） ──
+  const onAbLoopTap = () => {
+    const t = mediaRef.current?.currentTime;
+    if (t === undefined) return;
+    const r = abLoopStep({ a: loopStart, b: loopEnd }, t);
+    setLoopStart(r.a); setLoopEnd(r.b); setIsLooping(r.looping);
+  };
+  // 状態が見えるラベル: 未設定「A-B」/ A だけ「A→?」/ 設定済み「A→B」（ループ ON は色も付く）
+  const abLabel = loopStart === null ? 'A-B' : loopEnd === null ? 'A→?' : 'A→B';
+  const miniControlsContent = source ? (
+    <div className={styles.miniBar}>
+      <div className={styles.miniSeek}>
+        <span className={styles.miniTime}>{shortTime(currentTime)}</span>
+        <input
+          type="range" min={0} max={isFinite(duration) ? duration : 100} step={0.1}
+          value={currentTime} onChange={handleSeek} className={styles.miniSeekBar} aria-label="シーク"
+        />
+        <span className={styles.miniTime}>{shortTime(duration)}</span>
+      </div>
+      <div className={styles.miniLeft}>
+        <button className={`${styles.miniBtn} ${styles.miniPlay} ${isPlaying ? styles.playBtnPlaying : ''}`} onClick={togglePlay} aria-label={isPlaying ? '一時停止' : '再生'}>
+          {isPlaying ? '⏸' : '▶'}
+        </button>
+        <button
+          className={styles.miniBtn}
+          onPointerDown={() => startStep(-1)} onPointerUp={stopStep}
+          onPointerLeave={stopStep} onPointerCancel={stopStep}
+          aria-label="コマ戻し（長押し）"
+        >⏮</button>
+        <button
+          className={styles.miniBtn}
+          onPointerDown={() => startStep(1)} onPointerUp={stopStep}
+          onPointerLeave={stopStep} onPointerCancel={stopStep}
+          aria-label="コマ送り（長押し）"
+        >⏭</button>
+      </div>
+      <div className={styles.miniRight}>
+        {fileViewMode === 'video' && (
+          <button
+            className={styles.miniBtn}
+            onClick={() => applySlowRate(nextMiniRate(slowRate))}
+            aria-label={`速度 ${slowRate}倍（タップで切替）`}
+          >{slowRate === 1 ? '1×' : `${slowRate}×`}</button>
+        )}
+        {fileViewMode === 'video' && (
+          <button
+            className={`${styles.miniBtn} ${loopStart !== null ? styles.miniBtnActive : ''} ${isLooping ? styles.miniBtnOn : ''}`}
+            onClick={onAbLoopTap}
+            aria-label="A-B ループ（1回目 A、2回目 B、3回目 解除）"
+          >{abLabel}</button>
+        )}
+        {source.isVideo && fileViewMode === 'video' && (
+          <button
+            className={`${styles.miniBtn} ${isMirrored ? styles.miniBtnActive : ''}`}
+            onClick={() => setIsMirrored(v => !v)}
+            aria-label="ミラー反転"
+          >↔</button>
+        )}
+        <button className={`${styles.miniBtn} ${styles.miniSwitch}`} onClick={() => chooseControlsMode('full')} aria-label="フルのコントロールに切替">フル</button>
+      </div>
+    </div>
+  ) : null;
+
   // ── Player controls content (shared between normal and theater layout) ──
   const playerControlsContent = source ? (
     <>
       {/* 音声 / 動画 モード切替 */}
       <div className={styles.modeSwitcherRow}>
         <ModeSwitcher mode={fileViewMode} onChange={handleViewModeChange} />
+        <button className={styles.miniSwitchBtn} onClick={() => chooseControlsMode('mini')} title="操作を絞ったミニ表示に切り替え">ミニに切替</button>
       </div>
 
       {/* Seek bar */}
@@ -1705,10 +1783,11 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
               className={[
                 styles.theaterControls,
                 !controlsVisible ? styles.theaterControlsHidden : '',
+                controlsMode === 'mini' ? styles.theaterControlsMini : '',
               ].filter(Boolean).join(' ')}
               onPointerDown={resetHideTimer}
             >
-              {playerControlsContent}
+              {controlsMode === 'mini' ? miniControlsContent : playerControlsContent}
             </div>
           ) : (
             <div className={styles.playerWrap}>
@@ -1729,7 +1808,7 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
                   >{isFullscreen ? '⊠' : '⛶'}</button>
                 </div>
               </div>
-              {playerControlsContent}
+              {controlsMode === 'mini' ? miniControlsContent : playerControlsContent}
             </div>
           )}
         </div>

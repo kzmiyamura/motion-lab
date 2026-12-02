@@ -1,6 +1,8 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Hls from 'hls.js';
+import { useLoadProgress } from '../hooks/useLoadProgress';
+import { loadLabel } from '../engine/loadProgress';
 import { requestDriveToken, revokeDriveToken, getStoredToken } from '../engine/googleAuth';
 import { listMediaFiles, fetchFileBlob, findOrCreateFolder, uploadFileResumable, createPublicPermission, type DriveFile, type UploadStats } from '../engine/googleDrive';
 import { uploadVideoToHomeServer, type HomeUploadStats } from '../engine/homeServer';
@@ -451,6 +453,9 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
       hlsRef.current = null;
     };
   }, [source?.url, source?.isHls, hlsReloadKey]);
+
+  // 再生が始まるまで・バッファ切れで待つ間の「読み込み中 N%・あと約N秒」（HLS のときだけ。hls.js と iOS 内蔵 HLS の両方）
+  const loadProgress = useLoadProgress(mediaRef, hlsRef, !!source?.isHls, `${source?.url}:${hlsReloadKey}`);
 
   /**
    * error 状態の動画を、最後に正常だった位置から読み直して再生する（▶ を押した操作の中で呼ぶ）。
@@ -1578,6 +1583,12 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
               playsInline
               controls={false}
             />
+            {loadProgress && (
+              <div className={styles.loadOverlay} role="status" aria-live="polite">
+                <span className={styles.loadLabel}>{loadLabel(loadProgress.percent, loadProgress.eta)}</span>
+                <span className={styles.loadBar}><span className={styles.loadBarFill} style={{ width: `${loadProgress.percent}%` }} /></span>
+              </div>
+            )}
             {source.isVideo && (
               <>
                 <canvas

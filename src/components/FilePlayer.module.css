@@ -1453,3 +1453,39 @@
   justify-content: center;
   flex-wrap: wrap;
 }
+
+/* ── HLS 読み込み中の進捗（再生が始まるまで・バッファ切れの待ち） ── */
+.loadOverlay {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 190px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 0.85rem;
+  text-align: center;
+  pointer-events: none;
+}
+
+.loadBar {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.25);
+  overflow: hidden;
+}
+
+.loadBarFill {
+  display: block;
+  height: 100%;
+  background: #4da3ff;
+  transition: width 0.25s linear;
+}

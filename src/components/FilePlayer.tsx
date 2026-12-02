@@ -299,8 +299,13 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
   // （動画の高さの上限は CSS の .videoContainerMiniLand。ここは位置合わせだけ）
   useEffect(() => {
     if (!source?.isVideo || isExpanded || controlsMode !== 'mini') return;
-    if (!window.matchMedia?.('(orientation: landscape) and (max-height: 500px)').matches) return;
-    mediaRef.current?.parentElement?.scrollIntoView({ block: 'start' });
+    const mq = window.matchMedia?.('(orientation: landscape) and (max-height: 500px)');
+    if (!mq) return;
+    const align = () => { if (mq.matches) mediaRef.current?.parentElement?.scrollIntoView({ block: 'start' }); };
+    align();
+    // 再生中に携帯を横に倒したときも合わせる
+    mq.addEventListener?.('change', align);
+    return () => mq.removeEventListener?.('change', align);
   }, [source?.url, source?.isVideo, controlsMode, isExpanded]);
 
   // マウント時に有効なトークンを復元（アプリ更新後も再認証不要）

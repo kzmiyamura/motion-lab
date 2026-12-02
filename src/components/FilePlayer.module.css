@@ -1133,6 +1133,19 @@
     padding-right: max(0px, env(safe-area-inset-right));
   }
   .theaterControls.theaterControlsMini { padding-top: 4px; padding-bottom: max(4px, env(safe-area-inset-bottom)); }
+
+  /* 通常表示（全画面でない）のミニ: 動画の高さ = 画面の高さ − 見出し行 − ミニの帯 − 上下の安全領域。
+     縦横比 16:9 は保ち、幅が余れば左右に余白（中央寄せ）。100dvh 非対応なら 100vh */
+  .videoContainerMiniLand {
+    --mini-reserve: calc(110px + var(--sa-top) + env(safe-area-inset-bottom, 0px));
+    height: calc(100vh - var(--mini-reserve));
+    height: calc(100dvh - var(--mini-reserve));
+    width: auto;
+    max-width: 100%;
+    aspect-ratio: 16 / 9;
+    margin-left: auto;
+    margin-right: auto;
+  }
 }
 
 /* ── BPM 計測ブロック（音声モード） ── */

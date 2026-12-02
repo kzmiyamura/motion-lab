@@ -295,6 +295,14 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
   const isTheater = playerSize === 'theater';
   const isExpanded = isTheater || isFullscreen;
 
+  // 携帯の横向き + ミニ（通常表示）: 動画の上のページの見出しが画面を使うので、動画が画面の上端に来るまでスクロールしておく
+  // （動画の高さの上限は CSS の .videoContainerMiniLand。ここは位置合わせだけ）
+  useEffect(() => {
+    if (!source?.isVideo || isExpanded || controlsMode !== 'mini') return;
+    if (!window.matchMedia?.('(orientation: landscape) and (max-height: 500px)').matches) return;
+    mediaRef.current?.parentElement?.scrollIntoView({ block: 'start' });
+  }, [source?.url, source?.isVideo, controlsMode, isExpanded]);
+
   // マウント時に有効なトークンを復元（アプリ更新後も再認証不要）
   useEffect(() => {
     const stored = getStoredToken();
@@ -1625,11 +1633,13 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
           )}
 
           {/* Video element */}
-          <div className={
+          <div className={[
             source.isVideo
               ? (isExpanded ? styles.theaterVideoArea : styles.videoContainer)
-              : styles.audioOnlyWrap
-          }>
+              : styles.audioOnlyWrap,
+            // 携帯の横向き + ミニ: 動画の高さを抑えて、動画とミニの帯が 1 画面に収まるようにする（CSS の media query で効く）
+            source.isVideo && !isExpanded && controlsMode === 'mini' ? styles.videoContainerMiniLand : '',
+          ].filter(Boolean).join(' ')}>
             <video
               ref={mediaRef}
               src={source.isHls ? undefined : source.url}

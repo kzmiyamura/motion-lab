@@ -47,7 +47,10 @@ function toHls(inputPath: string, outDir: string, durationSec: number, onProgres
       .videoCodec('libx264')
       .audioCodec('aac')
       .outputOptions([
-        '-hls_time 6',
+        // キーフレームを fps に依らず 2 秒ごとに固定し、セグメントも 2 秒にする（先頭が小さくなり再生開始が速い）。
+        // 以前は -hls_time 6 だけで、元動画のキーフレーム間隔（60fps で約 4.17 秒）に引きずられ先頭が 8.3 秒・4〜5MB になっていた
+        '-force_key_frames expr:gte(t,n_forced*2)',
+        '-hls_time 2',
         '-hls_playlist_type vod',
         `-hls_segment_filename ${outDir}/segment_%03d.ts`,
       ])

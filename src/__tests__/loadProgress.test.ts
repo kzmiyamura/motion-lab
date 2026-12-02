@@ -50,4 +50,8 @@ describe('loadLabel', () => {
     expect(loadLabel(40, 0.2)).toBe('読み込み中 40%・あと約1秒');
     expect(loadLabel(40, 500)).toBe('読み込み中 40%');
   });
+  it('% が取れないときは経過秒だけ', () => {
+    expect(loadLabel(null, null, 5)).toBe('読み込み中…（5秒）');
+    expect(loadLabel(null, null)).toBe('読み込み中…（0秒）');
+  });
 });

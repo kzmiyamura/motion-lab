@@ -1585,8 +1585,10 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
             />
             {loadProgress && (
               <div className={styles.loadOverlay} role="status" aria-live="polite">
-                <span className={styles.loadLabel}>{loadLabel(loadProgress.percent, loadProgress.eta)}</span>
-                <span className={styles.loadBar}><span className={styles.loadBarFill} style={{ width: `${loadProgress.percent}%` }} /></span>
+                <span className={styles.loadLabel}>{loadLabel(loadProgress.percent, loadProgress.eta, loadProgress.elapsed)}</span>
+                {loadProgress.percent !== null && (
+                  <span className={styles.loadBar}><span className={styles.loadBarFill} style={{ width: `${loadProgress.percent}%` }} /></span>
+                )}
               </div>
             )}
             {source.isVideo && (

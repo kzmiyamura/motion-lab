@@ -4,7 +4,10 @@ import type { Fragment } from 'hls.js';
 import { REQUIRED_SEC, aheadSec, etaSeconds, loadPercent, type Sample } from '../engine/loadProgress';
 
 export interface LoadProgress {
-  percent: number;
+  /** null = 内蔵 HLS で先読みがまだ取れない（% は出さず経過秒だけ） */
+  percent: number | null;
+  /** この待ちが始まってからの経過秒 */
+  elapsed: number;
   /** 残り秒数の目安。速さが取れないうちは null */
   eta: number | null;
 }
@@ -35,6 +38,7 @@ export function useLoadProgress(
 
     let samples: Sample[] = [];
     let maxPercent = 0;
+    let startedAt: number | null = null; // この待ちが始まった時刻（表示を出し始めた時）
     let loadingFrag: Fragment | null = null;
     const hls = hlsRef.current;
     const onLoading = (_e: unknown, d: { frag: Fragment }) => { loadingFrag = d.frag; };
@@ -48,11 +52,19 @@ export function useLoadProgress(
       const native = !hls;
       // 内蔵 HLS は、止まっていて読み込みも走っていない（networkState が LOADING でない）間は出さない（iOS の再生前）
       if (!waiting || (native && video.paused && video.networkState !== 2)) {
-        if (samples.length) { samples = []; maxPercent = 0; }
+        if (samples.length || startedAt !== null) { samples = []; maxPercent = 0; startedAt = null; }
         setState(prev => (prev === null ? prev : null));
         return;
       }
+      const now = performance.now();
+      if (startedAt === null) startedAt = now;
       const ahead = aheadSec(video.buffered, video.currentTime);
+      // 内蔵 HLS は先読みが取れるまで途中経過が分からない。仮の % は出さず、経過秒だけ出す
+      if (native && ahead <= 0 && maxPercent === 0) {
+        const elapsed = Math.floor((now - startedAt) / 1000);
+        setState(prev => (prev && prev.percent === null && prev.elapsed === elapsed ? prev : { percent: null, eta: null, elapsed }));
+        return;
+      }
       let need = REQUIRED_SEC;
       let progress = ahead;
       if (loadingFrag) {
@@ -61,12 +73,11 @@ export function useLoadProgress(
         need = Math.max(REQUIRED_SEC, loadingFrag.duration || 0);
         progress += frac * (loadingFrag.duration || 0);
       }
-      const now = performance.now();
       samples.push({ t: now, v: progress });
       if (samples.length > 40) samples.shift();
       maxPercent = Math.max(maxPercent, loadPercent(progress, need)); // 待っている間は戻さない
       const eta = etaSeconds(samples, need);
-      const next = { percent: maxPercent, eta: eta === null ? null : Math.round(eta * 10) / 10 };
+      const next: LoadProgress = { percent: maxPercent, eta: eta === null ? null : Math.round(eta * 10) / 10, elapsed: Math.floor((now - startedAt) / 1000) };
       setState(prev => (prev && prev.percent === next.percent && prev.eta === next.eta ? prev : next));
     };
 

@@ -47,7 +47,9 @@ export function etaSeconds(samples: Sample[], needSec: number, windowMs = 5000, 
 }
 
 /** 「読み込み中 40%・あと約3秒」。残りが取れなければ % だけ。1 秒未満は「あと約1秒」、99 秒超は出さない */
-export function loadLabel(percent: number, eta: number | null): string {
+export function loadLabel(percent: number | null, eta: number | null, elapsedSec = 0): string {
+  // % が取れない（内蔵 HLS で先読みがまだ無い）間は、仮の % を出さず経過秒だけ
+  if (percent === null) return `読み込み中…（${elapsedSec}秒）`;
   const base = `読み込み中 ${percent}%`;
   if (eta === null || eta > 99) return base;
   return `${base}・あと約${Math.max(1, Math.ceil(eta))}秒`;

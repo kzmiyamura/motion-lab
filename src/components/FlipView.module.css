@@ -298,8 +298,8 @@
 }
 
 .scrub .ctl {
-  min-width: 2rem;
-  height: 2rem;
+  min-width: 2.75rem; /* 指で押しやすい大きさ（44px） */
+  height: 2.75rem;
   padding: 0;
   flex-shrink: 0;
 }
@@ -514,7 +514,8 @@
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 0.4rem;
-  padding: 0.3rem 0.5rem 0.4rem;
+  /* iPhone のホームバーの帯は OS のジェスチャーにタップを取られるので、その分を空けてボタンを上に出す */
+  padding: 0.3rem 0.5rem calc(0.4rem + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--color-border, #1e1e3a);
 }
 
@@ -523,8 +524,8 @@
   align-items: center;
   gap: 0.3rem;
   min-width: 0;
-  min-height: 2.4rem;
-  padding: 0 0.3rem;
+  min-height: 2.9rem; /* 指で押しやすい高さ（約 46px） */
+  padding: 0 0.5rem;
   border: 0;
   background: transparent;
   color: var(--color-fg-dim, #6060a0);

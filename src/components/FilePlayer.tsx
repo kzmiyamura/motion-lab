@@ -100,6 +100,8 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  // 動画の実際の縦横比（loadedmetadata 後）。携帯縦のミニで枠を動画にぴったり合わせるのに使う。取れるまで null（枠は 16:9）
+  const [videoAspect, setVideoAspect] = useState<number | null>(null);
   const [volume, setVolume] = useState(1.0);
   const [isMuted, setIsMuted] = useState(false);
   /** requestVideoFrameCallback で実測したフレームレート（未検出時は null、コマ送りは30fps仮定にフォールバック） */
@@ -307,7 +309,7 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
     // 再生中に携帯を横に倒したときも合わせる
     mq.addEventListener?.('change', align);
     return () => mq.removeEventListener?.('change', align);
-  }, [source?.url, source?.isVideo, controlsMode, isExpanded]);
+  }, [source?.url, source?.isVideo, controlsMode, isExpanded, videoAspect]); // 枠の高さが動画の縦横比で変わった後にも合わせ直す
 
   // マウント時に有効なトークンを復元（アプリ更新後も再認証不要）
   useEffect(() => {
@@ -1645,7 +1647,8 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
               : styles.audioOnlyWrap,
             // 携帯の横向き + ミニ: 動画の高さを抑えて、動画とミニの帯が 1 画面に収まるようにする（CSS の media query で効く）
             source.isVideo && !isExpanded && controlsMode === 'mini' ? [styles.videoContainerMiniLand, styles.videoContainerMiniPort].join(' ') : '',
-          ].filter(Boolean).join(' ')}>
+          ].filter(Boolean).join(' ')}
+          style={source.isVideo && !isExpanded && controlsMode === 'mini' && videoAspect ? { aspectRatio: String(videoAspect) } : undefined}>
             <video
               ref={mediaRef}
               src={source.isHls ? undefined : source.url}
@@ -1663,6 +1666,8 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
                 brokenRef.current = false;
                 setDuration(mediaRef.current?.duration ?? 0);
                 if (mediaRef.current) mediaRef.current.playbackRate = slowRate;
+                const vw = mediaRef.current?.videoWidth ?? 0, vh = mediaRef.current?.videoHeight ?? 0;
+                setVideoAspect(vw > 0 && vh > 0 ? vw / vh : null);
               }}
               onEnded={() => {
                 if (pseudoPlayingRef.current) {

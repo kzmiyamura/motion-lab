@@ -1153,9 +1153,10 @@
 @media (orientation: portrait) and (max-width: 899px) {
   .videoContainerMiniPort {
     --mini-reserve-p: calc(152px + var(--sa-top) + env(safe-area-inset-bottom, 0px));
-    height: calc(100vh - var(--mini-reserve-p));
-    height: calc(100dvh - var(--mini-reserve-p));
-    aspect-ratio: auto;
+    /* 高さは固定せず、枠の縦横比（FilePlayer が動画の実寸を inline で入れる。無ければ 16:9）に任せ、上限だけ決める */
+    height: auto;
+    max-height: calc(100vh - var(--mini-reserve-p));
+    max-height: calc(100dvh - var(--mini-reserve-p));
   }
 }
 

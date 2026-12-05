@@ -1148,6 +1148,17 @@
   }
 }
 
+/* 携帯縦 + ミニ（通常表示）: 動画の枠を 16:9 固定にせず、画面の高さ − ミニの帯 − 安全領域 − 余白 まで使う
+   （縦長の動画が大きく映る。video は object-fit: contain なので縦横比は保たれる） */
+@media (orientation: portrait) and (max-width: 899px) {
+  .videoContainerMiniPort {
+    --mini-reserve-p: calc(152px + var(--sa-top) + env(safe-area-inset-bottom, 0px));
+    height: calc(100vh - var(--mini-reserve-p));
+    height: calc(100dvh - var(--mini-reserve-p));
+    aspect-ratio: auto;
+  }
+}
+
 /* ── BPM 計測ブロック（音声モード） ── */
 .bpmMeasureBlock {
   background: rgba(255, 255, 255, 0.03);

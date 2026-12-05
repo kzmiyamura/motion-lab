@@ -299,7 +299,8 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
   // （動画の高さの上限は CSS の .videoContainerMiniLand。ここは位置合わせだけ）
   useEffect(() => {
     if (!source?.isVideo || isExpanded || controlsMode !== 'mini') return;
-    const mq = window.matchMedia?.('(orientation: landscape) and (max-height: 500px)');
+    // 携帯の横向き（低い画面）と縦向き（狭い画面）。縦も動画を大きく使うので見出しを外して合わせる
+    const mq = window.matchMedia?.('(orientation: landscape) and (max-height: 500px), (orientation: portrait) and (max-width: 899px)');
     if (!mq) return;
     const align = () => { if (mq.matches) mediaRef.current?.parentElement?.scrollIntoView({ block: 'start' }); };
     align();
@@ -1643,7 +1644,7 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
               ? (isExpanded ? styles.theaterVideoArea : styles.videoContainer)
               : styles.audioOnlyWrap,
             // 携帯の横向き + ミニ: 動画の高さを抑えて、動画とミニの帯が 1 画面に収まるようにする（CSS の media query で効く）
-            source.isVideo && !isExpanded && controlsMode === 'mini' ? styles.videoContainerMiniLand : '',
+            source.isVideo && !isExpanded && controlsMode === 'mini' ? [styles.videoContainerMiniLand, styles.videoContainerMiniPort].join(' ') : '',
           ].filter(Boolean).join(' ')}>
             <video
               ref={mediaRef}
@@ -1855,7 +1856,8 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
       )}
 
       {/* ── Sequence View（動画読み込み後は常時表示、動画モードのみ） */}
-      {source?.isVideo && fileViewMode === 'video' && (
+      {/* ミニ中は出さない（骨格 OFF では空で場所をとるだけ。検出済みイベントは消さず、フルに戻せば出る） */}
+      {source?.isVideo && fileViewMode === 'video' && controlsMode !== 'mini' && (
         <SequenceView
           events={sequence}
           duration={duration}

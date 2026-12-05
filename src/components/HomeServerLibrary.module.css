@@ -262,6 +262,12 @@
   border-color: #c9a227;
 }
 .cardActions { flex-wrap: wrap; }
+/* フォルダ選択は 1 段目に幅いっぱいで置き、ボタンは 2 段目以降に折り返す（狭いカードで選択欄が潰れて読めなかったため） */
+.cardActions .moveSelect {
+  flex: 1 0 100%;
+  font-size: 0.75rem;
+  min-height: 32px;
+}
 .cardActionBtn { min-width: 32px; min-height: 28px; }
 .toast {
   position: fixed;

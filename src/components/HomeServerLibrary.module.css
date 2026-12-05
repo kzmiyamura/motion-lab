@@ -236,3 +236,42 @@
   margin: 0;
 }
 
+
+/* ⭐ 今日の練習 */
+.pinnedSection {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.5rem;
+  border: 1px solid #c9a227;
+  border-radius: 10px;
+  background: rgba(201, 162, 39, 0.08);
+}
+.pinnedLabel {
+  font-size: 0.8rem;
+  font-weight: 700;
+  margin: 0;
+  color: #e6c34a;
+}
+.pinnedSince {
+  font-size: 0.6rem;
+  color: #e6c34a;
+  margin: 0;
+}
+.pinBtnOn {
+  border-color: #c9a227;
+}
+.cardActions { flex-wrap: wrap; }
+.cardActionBtn { min-width: 32px; min-height: 28px; }
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  background: rgba(20, 20, 40, 0.95);
+  color: #fff;
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  z-index: 2000;
+}

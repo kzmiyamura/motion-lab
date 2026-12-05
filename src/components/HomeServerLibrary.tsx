@@ -5,6 +5,7 @@ import {
   getFolderSpec, listVideoJobs, reanalyzeVideo, summarizeVideoJobs, staleReportNote,
   type HomeServerVideo, type HomeServerFolder, type VideoJobSummary,
 } from '../engine/homeServer';
+import { pinnedInOrder, pinnedSinceLabel, shareVideoLink, videoShareUrl } from '../engine/videoLink';
 import { SpecEditorModal } from './SpecEditorModal';
 import { ReportModal } from './ReportModal';
 import styles from './HomeServerLibrary.module.css';
@@ -149,6 +150,30 @@ export function HomeServerLibrary({ onOpenInPlayer }: Props) {
     }
   };
 
+  // ⭐ 今日の練習: 付け外しはサーバー（DB）に持つ。端末をまたいで同じものが見える
+  const handleTogglePin = async (v: HomeServerVideo) => {
+    const next = !v.pinnedAt;
+    // 先に画面へ反映（付けた日時は仮に今。サーバーの値は load() で上書き）
+    setVideos(vs => vs.map(x => x.id === v.id ? { ...x, pinnedAt: next ? new Date().toISOString() : null } : x));
+    try {
+      await updateHomeServerVideo(HOME_SERVER_URL, v.id, { pinned: next });
+      await load();
+    } catch (e) {
+      await load(); // 失敗したら実際の状態に戻す
+      alert(e instanceof Error ? e.message : '⭐の更新に失敗しました。');
+    }
+  };
+
+  // 動画へのリンクを共有（共有シート → 無ければコピー）
+  const [toast, setToast] = useState('');
+  const handleShare = async (v: HomeServerVideo) => {
+    const r = await shareVideoLink(videoShareUrl(v.id), v.title);
+    if (r === 'copied') setToast('コピーしました');
+    else if (r === 'failed') setToast('共有できませんでした');
+    else return;
+    setTimeout(() => setToast(''), 2500);
+  };
+
   const handleReanalyze = async (v: HomeServerVideo) => {
     try {
       await reanalyzeVideo(HOME_SERVER_URL, v.id);
@@ -179,6 +204,98 @@ export function HomeServerLibrary({ onOpenInPlayer }: Props) {
   }
 
   const visibleVideos = videos.filter(v => (v.folderId ?? null) === activeFolderId);
+  // 「今日の練習」: フォルダの選択に関係なく、付けた順
+  const pinnedVideos = pinnedInOrder(videos);
+
+  /** 動画カード 1 枚。showSince=true は「今日の練習」の段（付けた日を小さく出す） */
+  const renderCard = (v: HomeServerVideo, showSince: boolean) => (
+      <div key={v.id} className={styles.card}>
+        <button
+          className={styles.cardPlayArea}
+          disabled={v.status !== 'ready'}
+          onClick={() => handlePlay(v)}
+        >
+          <div className={styles.thumbWrap}>
+            {v.thumbnailUrl ? (
+              <img
+                className={styles.thumb}
+                src={resolveHomeServerUrl(HOME_SERVER_URL, v.thumbnailUrl) ?? undefined}
+                alt={v.title}
+                loading="lazy"
+              />
+            ) : (
+              <div className={styles.thumbPlaceholder}>
+                {v.status === 'processing' ? (v.progress != null ? `変換中 ${v.progress}%` : '変換中…') : v.status === 'error' ? '⚠ エラー' : ''}
+              </div>
+            )}
+          </div>
+          <div className={styles.info}>
+            <p className={styles.title}>{v.title}</p>
+            {showSince && v.pinnedAt && <p className={styles.pinnedSince}>{pinnedSinceLabel(v.pinnedAt)}</p>}
+            {v.status === 'error' && (
+              <p className={styles.cardError}>{v.errorMessage ?? '変換に失敗しました'}</p>
+            )}
+            {(() => {
+              const s = latestJobs[v.id];
+              if (!s) return null;
+              const j = s.latest;
+              // 最新が失敗・実行中でも、前回の成功ジョブがあればそのレポートを開けるようにする
+              const done = s.lastDone;
+              if (done) {
+                const note = staleReportNote(j);
+                return (
+                  <>
+                    <p
+                      className={styles.jobBadgeDone}
+                      role="button"
+                      title="解析レポートを開く"
+                      onClick={e => { e.stopPropagation(); setReportTarget({ jobId: done.id, title: v.title, videoUrl: resolveHomeServerUrl(HOME_SERVER_URL, v.hlsUrl) }); }}
+                    >
+                      📋 レポートを見る
+                    </p>
+                    {note && (
+                      <p className={j.status === 'error' ? styles.jobBadgeError : styles.jobBadge} title={j.errorMessage ?? undefined}>
+                        {note}
+                      </p>
+                    )}
+                  </>
+                );
+              }
+              if (j.status === 'queued') return <p className={styles.jobBadge}>⏳ 解析待ち{j.queueAhead ? `（あと${j.queueAhead}件）` : ''}</p>;
+              if (j.status === 'running') return <p className={styles.jobBadge}>🔬 解析中{j.progress != null ? ` ${j.progress}%` : '…'}</p>;
+              return <p className={styles.jobBadgeError} title={j.errorMessage ?? undefined}>⚠ 解析失敗</p>;
+            })()}
+          </div>
+        </button>
+        <div className={styles.cardActions}>
+          <select
+            className={styles.moveSelect}
+            value={v.folderId ?? ''}
+            onChange={e => handleMove(v, e.target.value)}
+            title="フォルダに移動"
+          >
+            <option value="">フォルダなし</option>
+            {folders.map(f => (
+              <option key={f.id} value={f.id}>{f.name}</option>
+            ))}
+          </select>
+          {activeFolderHasSpec && v.status === 'ready' && (
+            <button className={styles.cardActionBtn} onClick={() => handleReanalyze(v)} title="この動画を再解析">🔄</button>
+          )}
+          <button
+            className={`${styles.cardActionBtn} ${v.pinnedAt ? styles.pinBtnOn : ''}`}
+            onClick={() => handleTogglePin(v)}
+            title={v.pinnedAt ? '「今日の練習」から外す' : '「今日の練習」に入れる'}
+            aria-pressed={!!v.pinnedAt}
+          >{v.pinnedAt ? '⭐' : '☆'}</button>
+          {v.status === 'ready' && (
+            <button className={styles.cardActionBtn} onClick={() => handleShare(v)} title="この動画へのリンクを共有">🔗</button>
+          )}
+          <button className={styles.cardActionBtn} onClick={() => handleRename(v)} title="名前変更">✏️</button>
+          <button className={styles.cardActionBtn} onClick={() => handleDelete(v)} title="削除">🗑</button>
+        </div>
+      </div>
+  );
 
   return (
     <div className={styles.wrapper}>
@@ -188,6 +305,15 @@ export function HomeServerLibrary({ onOpenInPlayer }: Props) {
           {loading ? '…' : '↻ 更新'}
         </button>
       </div>
+
+      {pinnedVideos.length > 0 && (
+        <div className={styles.pinnedSection} data-testid="pinned-section">
+          <h3 className={styles.pinnedLabel}>⭐ 今日の練習</h3>
+          <div className={styles.grid}>
+            {pinnedVideos.map(v => renderCard(v, true))}
+          </div>
+        </div>
+      )}
 
       <div className={styles.folderRow}>
         <button
@@ -231,85 +357,10 @@ export function HomeServerLibrary({ onOpenInPlayer }: Props) {
       )}
 
       <div className={styles.grid}>
-        {visibleVideos.map(v => (
-          <div key={v.id} className={styles.card}>
-            <button
-              className={styles.cardPlayArea}
-              disabled={v.status !== 'ready'}
-              onClick={() => handlePlay(v)}
-            >
-              <div className={styles.thumbWrap}>
-                {v.thumbnailUrl ? (
-                  <img
-                    className={styles.thumb}
-                    src={resolveHomeServerUrl(HOME_SERVER_URL, v.thumbnailUrl) ?? undefined}
-                    alt={v.title}
-                    loading="lazy"
-                  />
-                ) : (
-                  <div className={styles.thumbPlaceholder}>
-                    {v.status === 'processing' ? (v.progress != null ? `変換中 ${v.progress}%` : '変換中…') : v.status === 'error' ? '⚠ エラー' : ''}
-                  </div>
-                )}
-              </div>
-              <div className={styles.info}>
-                <p className={styles.title}>{v.title}</p>
-                {v.status === 'error' && (
-                  <p className={styles.cardError}>{v.errorMessage ?? '変換に失敗しました'}</p>
-                )}
-                {(() => {
-                  const s = latestJobs[v.id];
-                  if (!s) return null;
-                  const j = s.latest;
-                  // 最新が失敗・実行中でも、前回の成功ジョブがあればそのレポートを開けるようにする
-                  const done = s.lastDone;
-                  if (done) {
-                    const note = staleReportNote(j);
-                    return (
-                      <>
-                        <p
-                          className={styles.jobBadgeDone}
-                          role="button"
-                          title="解析レポートを開く"
-                          onClick={e => { e.stopPropagation(); setReportTarget({ jobId: done.id, title: v.title, videoUrl: resolveHomeServerUrl(HOME_SERVER_URL, v.hlsUrl) }); }}
-                        >
-                          📋 レポートを見る
-                        </p>
-                        {note && (
-                          <p className={j.status === 'error' ? styles.jobBadgeError : styles.jobBadge} title={j.errorMessage ?? undefined}>
-                            {note}
-                          </p>
-                        )}
-                      </>
-                    );
-                  }
-                  if (j.status === 'queued') return <p className={styles.jobBadge}>⏳ 解析待ち{j.queueAhead ? `（あと${j.queueAhead}件）` : ''}</p>;
-                  if (j.status === 'running') return <p className={styles.jobBadge}>🔬 解析中{j.progress != null ? ` ${j.progress}%` : '…'}</p>;
-                  return <p className={styles.jobBadgeError} title={j.errorMessage ?? undefined}>⚠ 解析失敗</p>;
-                })()}
-              </div>
-            </button>
-            <div className={styles.cardActions}>
-              <select
-                className={styles.moveSelect}
-                value={v.folderId ?? ''}
-                onChange={e => handleMove(v, e.target.value)}
-                title="フォルダに移動"
-              >
-                <option value="">フォルダなし</option>
-                {folders.map(f => (
-                  <option key={f.id} value={f.id}>{f.name}</option>
-                ))}
-              </select>
-              {activeFolderHasSpec && v.status === 'ready' && (
-                <button className={styles.cardActionBtn} onClick={() => handleReanalyze(v)} title="この動画を再解析">🔄</button>
-              )}
-              <button className={styles.cardActionBtn} onClick={() => handleRename(v)} title="名前変更">✏️</button>
-              <button className={styles.cardActionBtn} onClick={() => handleDelete(v)} title="削除">🗑</button>
-            </div>
-          </div>
-        ))}
+        {visibleVideos.map(v => renderCard(v, false))}
       </div>
+
+      {toast && <div className={styles.toast} role="status">{toast}</div>}
 
       {reportTarget && (
         <ReportModal

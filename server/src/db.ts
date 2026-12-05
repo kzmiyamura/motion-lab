@@ -7,7 +7,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '../data');
 if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
 
-export const db = new DatabaseSync(path.join(DATA_DIR, 'motionlab.db'));
+// MOTION_LAB_DB: 動作確認用に別の DB ファイルを使うための上書き（未設定なら従来どおり data/motionlab.db）
+const DB_FILE = process.env.MOTION_LAB_DB ? path.resolve(process.env.MOTION_LAB_DB) : path.join(DATA_DIR, 'motionlab.db');
+mkdirSync(path.dirname(DB_FILE), { recursive: true });
+export const db = new DatabaseSync(DB_FILE);
 db.exec('PRAGMA journal_mode = WAL');
 
 db.exec(`
@@ -70,6 +73,10 @@ try {
   // 既に列がある場合はエラーになるので無視
 }
 
+// 「今日の練習」⭐: 付けた日時（ISO）。NULL=付いていない。列が無い既存 DB には起動時に足す（既存の行は NULL のまま）
+const videoCols = db.prepare('PRAGMA table_info(videos)').all() as unknown as { name: string }[];
+if (!videoCols.some(c => c.name === 'pinned_at')) db.exec('ALTER TABLE videos ADD COLUMN pinned_at TEXT');
+
 export interface VideoRow {
   id: string;
   title: string;
@@ -80,6 +87,7 @@ export interface VideoRow {
   hls_playlist_path: string | null;
   error_message: string | null;
   folder_id: string | null;
+  pinned_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -123,9 +131,10 @@ export function deleteVideo(id: string): void {
   db.prepare('DELETE FROM videos WHERE id = ?').run(id);
 }
 
-export function updateVideo(id: string, fields: { title?: string; folderId?: string | null }): void {
+export function updateVideo(id: string, fields: { title?: string; folderId?: string | null; pinned?: boolean }): void {
   const sets: string[] = [];
   const values: (string | null)[] = [];
+  if (fields.pinned !== undefined) { sets.push('pinned_at = ?'); values.push(fields.pinned ? new Date().toISOString() : null); }
   if (fields.title !== undefined) { sets.push('title = ?'); values.push(fields.title); }
   if (fields.folderId !== undefined) { sets.push('folder_id = ?'); values.push(fields.folderId); }
   if (sets.length === 0) return;

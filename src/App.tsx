@@ -14,6 +14,8 @@ import { FilePlayer } from './components/FilePlayer';
 import { StudioPlayer } from './components/StudioPlayer';
 import { HomeServerLibrary } from './components/HomeServerLibrary';
 import { ROUTINE_EVENT } from './engine/routineBus';
+import { getHomeServerVideo, resolveHomeServerUrl } from './engine/homeServer';
+import { parseVideoParam, withoutVideoParam } from './engine/videoLink';
 import styles from './App.module.css';
 
 // three/R3F は重いので遅延ロード（メインバンドルに含めない）
@@ -48,6 +50,25 @@ function App() {
   const [mainTab, setMainTab] = useState<'youtube' | 'files' | 'rhythm' | 'studio' | 'homeserver' | '3d'>('youtube');
   const [homeVideoToPlay, setHomeVideoToPlay] = useState<{ id: string; name: string; url: string } | null>(null);
   const [ytViewMode, setYtViewMode] = useState<'audio' | 'video'>('video');
+
+  // 動画への直接リンク（?video=<id>）: Home に切り替えて取得 → あれば再生画面で開く（再生は押すまでしない）。
+  // 無い・消された・まだ使えないときは「動画が見つかりません」を出して一覧のまま。開いたら URL から ?video を消す
+  const [linkNotice, setLinkNotice] = useState('');
+  useEffect(() => {
+    const id = parseVideoParam(window.location.search);
+    if (!id) return;
+    const base = (import.meta.env.VITE_HOME_SERVER_URL ?? '') as string;
+    setMainTab('homeserver');
+    history.replaceState(history.state, '', withoutVideoParam(window.location.pathname, window.location.search, window.location.hash));
+    const fail = (msg: string) => { setLinkNotice(msg); setTimeout(() => setLinkNotice(''), 5000); };
+    if (!base) { fail('動画が見つかりません'); return; }
+    getHomeServerVideo(base, id).then(v => {
+      const src = v && v.status === 'ready' ? resolveHomeServerUrl(base, v.hlsUrl) : null;
+      if (!v) fail('動画が見つかりません');
+      else if (!src) fail('この動画はまだ再生できません（変換中またはエラー）');
+      else { setHomeVideoToPlay({ id: v.id, name: v.title, url: src }); setMainTab('files'); }
+    }).catch(() => fail('動画を取得できませんでした。通信を確認してください'));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (urlBpm !== null) setBpm(urlBpm);
@@ -108,6 +129,12 @@ function App() {
           </button>
         </div>
       </header>
+
+      {linkNotice && (
+        <div role="alert" data-testid="link-notice" style={{ margin: '8px 16px', padding: '10px 14px', borderRadius: 8, background: 'rgba(200,60,60,0.18)', border: '1px solid rgba(200,60,60,0.5)', fontSize: '0.85rem' }}>
+          {linkNotice}
+        </div>
+      )}
 
       <InstallPrompt />
       <SamplesStatus samplesReady={samplesReady} samplesOffline={samplesOffline} />

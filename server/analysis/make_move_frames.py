@@ -23,7 +23,7 @@ LOCAL_SEC 秒で合わせ、余白を足してから縦横比 CROP_ASPECT（2:3 
     routine.moves[].sides.swapAt に残す）: 通過の瞬間と、抜けた後に2人とも写った最初のコマ
   - 回転（summary.events の Turn の spin.from〜to）: 回転中・回り始め・向き直り
   足りない分は一番広い隙間の真ん中で埋める。各コマに技の頭からの拍（routine.grid.beatSec）と短い説明を付ける
-  （「2 男が下がる」「5 通過」「7 右回り中」）。説明は画像に焼かず index.json に入れ、アプリが文字の大きさを決める
+  （「2 男 右足」「5 通過」「7 右回り中」）。説明は画像に焼かず index.json に入れ、アプリが文字の大きさを決める
 
 書き出し:
   <out_dir>/<NN>_<start>_<k>.jpg  1コマずつ（k = 0 始まり。左上に時刻）
@@ -249,11 +249,18 @@ MIN_KEY_GAP = 0.25      # 秒。選んだコマどうしがこれより近けれ
 AFTER_PASS_SEC = 0.5    # 通過の後、新しい側で2人とも写った最初のコマをこの秒数以降から探す
 TURN_MIN_OVERLAP = 0.3  # 回転の区間が技の区間とこれ以上重なれば、その技の回転として扱う
 
-# 間を埋めるコマの説明（On2 = Eddie Torres の数え方。docs/salsa-knowledge/on2-timing-and-terms.md §2.2）
-# ベーシックは 2 で男が下がり 6 で前へ。CBL 系は男が 7〜1 で開き切る（女が 2 で横を通り 5 で着地する）
-FILL_LABEL = {2: "男が下がる", 6: "男が前へ"}
-CBL_FILL_LABEL = {1: "男が開く", 6: "男が前へ"}   # 通過・着地は見えたコマ（key_moments）にだけ書く
-CBL_MOVES = {"cbl", "cbl_inside_turn", "cbl_outside_turn", "reverse_cbl"}
+# 間を埋めるコマの説明（On2。docs/salsa-knowledge/on2-timing-and-terms.md §1「踏む足」・ユーザー確認済み）
+# 技によらず不変なのは「どの拍にどちらの足を踏むか」だけ（男 1=左 2=右 3=左 5=右 6=左 7=右、4・8 は踏まない）。
+# 前／後ろは技しだいなので、一律には書かない。ベーシックの行だけ前後を足す（2 で右足を後ろ・6 で左足を前）。
+# 通過・着地・回転は見えたコマ（key_moments）にだけ書く
+FILL_LABEL = {1: "男 左足", 2: "男 右足", 3: "男 左足", 5: "男 右足", 6: "男 左足", 7: "男 右足"}
+BASIC_FILL_LABEL = {**FILL_LABEL, 2: "男 右足を後ろ", 6: "男 左足を前"}
+BASIC_MOVES = {"basic"}
+
+
+def fill_label(mv, count):
+    """拍のコマの説明（男の踏む足）。ベーシックの行だけ前後を付ける"""
+    return (BASIC_FILL_LABEL if mv.get("move") in BASIC_MOVES else FILL_LABEL).get(count, "")
 
 
 def count_of(t, t0, beat, counts):
@@ -348,7 +355,7 @@ def labeled_frames(mv, t0, t1, beat, series, crosses, events):
     for t, label in picks:
         c = count_of(t, t0, beat, counts)
         if label is None:
-            label = (CBL_FILL_LABEL if mv.get("move") in CBL_MOVES else FILL_LABEL).get(c, "")
+            label = fill_label(mv, c)
         out.append((t, c, label))
     return out
 
@@ -409,10 +416,10 @@ def flip_times(t0, t1, beat, counts, keys):
 
 
 def flip_label(mv, count, label):
-    """拍のコマの説明: 見どころの説明が無ければ On2 の拍の言葉（CBL 系は CBL の言葉）。「&」のコマは「&」のまま"""
+    """拍のコマの説明: 見どころの説明が無ければ男の踏む足（fill_label）。「&」のコマは「&」のまま"""
     if label:
         return label
-    return (CBL_FILL_LABEL if mv.get("move") in CBL_MOVES else FILL_LABEL).get(count, "")
+    return fill_label(mv, count)
 
 
 def render_flip_tile(frame, crop):

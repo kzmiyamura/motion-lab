@@ -84,9 +84,15 @@ class FlipTimesTest(unittest.TestCase):
 
     def test_flip_label_uses_on2_words_for_beat_frames(self):
         self.assertEqual(flip_label({"move": "basic"}, 2, AND_LABEL), AND_LABEL)
-        self.assertEqual(flip_label({"move": "basic"}, 2, ""), "男が下がる")
-        self.assertEqual(flip_label({"move": "cbl"}, 1, ""), "男が開く")
-        self.assertEqual(flip_label({"move": "basic"}, 3, ""), "")
+        # 男の踏む足は技によらず 1 左 2 右 3 左 5 右 6 左 7 右（4・8 は踏まない）。前後はベーシックだけ
+        self.assertEqual(flip_label({"move": "basic"}, 2, ""), "男 右足を後ろ")
+        self.assertEqual(flip_label({"move": "basic"}, 6, ""), "男 左足を前")
+        self.assertEqual(flip_label({"move": "basic"}, 3, ""), "男 左足")
+        self.assertEqual(flip_label({"move": "basic"}, 4, ""), "")
+        self.assertEqual(flip_label({"move": "cbl"}, 1, ""), "男 左足")
+        self.assertEqual(flip_label({"move": "cbl"}, 2, ""), "男 右足")
+        self.assertEqual(flip_label({"move": "cbl_inside_turn"}, 6, ""), "男 左足")
+        self.assertEqual(flip_label({"move": "right_turn"}, 8, ""), "")
         self.assertEqual(flip_label({"move": "cbl"}, 5, "通過"), "通過")
 
 

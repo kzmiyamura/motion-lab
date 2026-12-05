@@ -149,6 +149,52 @@ class NormalizeUsesDownbeatTest(unittest.TestCase):
         self.assertEqual([m["start"] for m in res["routine"]["moves"]], [0.5, 4.5, 8.5])
 
 
+class ManualDownbeatTest(unittest.TestCase):
+    """set_downbeat.py: 人が映像（男の踏む足）で確かめたカウント 1。normalize は通過の位置で補正し直さない"""
+
+    def _summary(self, source):
+        # 格子 0.5 秒・1 拍 0.5 秒。CV の入れ替わりは 8 カウントの頭から 5.5 拍目（On2 の期待 1.5 拍 + 遅れとは離れている）
+        ev = [{"t": 1.75 + 4.0 * k + 2.75, "tCross": 1.75 + 4.0 * k + 2.75, "type": "CBL", "by": "pair"} for k in range(6)]
+        g = {"bpm": 120, "beatIntervalSec": 0.5, "firstBeatSec": 0.5,
+             "downbeat": {"sec": 1.75, "confidence": 0.9, "source": source}}
+        return {"beatGrid": g, "events": ev}
+
+    def _res(self):
+        return {"routine": {"timing": "on2", "moves": [{"start": 1.7 + 4.0 * k, "move": "cbl", "counts": 8}
+                                                       for k in range(6)]}}
+
+    def test_apply_writes_manual_downbeat_and_event_counts(self):
+        import set_downbeat as sd
+        s = self._summary("dance")
+        meas = {"summary": s}
+        db = sd.apply(meas, 1.75 + 4.0, "test")
+        g = meas["summary"]["beatGrid"]
+        self.assertEqual(db["source"], "manual")
+        self.assertAlmostEqual(db["sec"], 1.75)            # 8 拍（4 秒）で畳む
+        self.assertTrue(db["offbeatGrid"])                 # 格子（0.5 秒の倍数）から半拍ずれ
+        self.assertEqual(g["downbeatPrev"]["source"], "dance")
+        self.assertAlmostEqual(s["events"][0]["count"], bp.count_of(s["events"][0]["t"], 1.75, 0.5), places=2)
+        # 2 回目は元の downbeatPrev を残す
+        sd.apply(meas, 2.5)
+        self.assertEqual(g["downbeatPrev"]["source"], "dance")
+
+    def test_normalize_keeps_manual_heads(self):
+        res = self._res()
+        normalize(res, self._summary("manual"), duration=26.0)
+        starts = [m["start"] for m in res["routine"]["moves"]]
+        for s in starts:
+            k = (s - 1.75) / 4.0
+            self.assertAlmostEqual(k, round(k), places=2)
+        self.assertEqual(res["routine"]["grid"]["downbeatSource"], "manual")
+
+    def test_normalize_still_phase_fixes_dance_heads(self):
+        # 同じ入れ替わりでも踊りの手がかりで決めた downbeat は従来どおり通過の位置で頭を動かす（比較用）
+        res = self._res()
+        normalize(res, self._summary("dance"), duration=26.0)
+        starts = [m["start"] for m in res["routine"]["moves"]]
+        self.assertTrue(any(abs((s - 1.75) / 4.0 - round((s - 1.75) / 4.0)) > 0.01 for s in starts))
+
+
 class AnalyzeBeatsWritesDownbeatTest(unittest.TestCase):
     def test_estimate_grid_then_downbeat_on_synthetic_song(self):
         x, ib = tumbao_audio(count1_sec=0.5, bars=24)

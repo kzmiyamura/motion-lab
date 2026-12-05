@@ -118,6 +118,7 @@ BPM_MAX = 250.0
 HALF_TEMPO = (75.0, 125.0)  # この範囲のテンポは 2 拍を 1 拍と数えた値（半分のテンポ）なので 2 倍にする
 DOWNBEAT_MIN_CONF = 0.6    # beatGrid.downbeat（beat_phase.py）の自信がこれ以上なら、その位置を 8 カウントの頭にする
                            # （analyze_beats.DOWNBEAT_MIN_CONF と同じ値。未満なら従来どおり技の頭に合う拍を選ぶ）
+TRUSTED_DOWNBEAT_SOURCES = ("audio", "audio+dance", "manual")   # 行の頭を通過の位置で補正し直さない downbeat の出どころ
 DEFAULT_TIMING = "on2"    # Claude が on1/on2 を書かなかった（unclear）ときの数え方。ユーザーの動画は基本 On2
 SWAP_ALIGN_WEIGHT = 1.0    # 行を入れ替わりに合わせ直すとき、CBL 系の行と入れ替わりの有無が食い違う罰
 SWAP_SHIFT_WEIGHT = 0.5    # 同じく、行を元の時刻から 1 行ぶん動かす罰（1 行ずらして食い違いが 1 つ減るなら動かす）
@@ -1981,11 +1982,12 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
     fixes += check_inside_turns(out, beat, timing, summary)
 
     # カウントの位相: 行の割り当て・行の中身の判定は上の格子のままにして、行の頭の時刻だけを通過の位置で補正する。
-    # 音（audio / audio+dance の downbeat）で頭を決めたものは音が正しいので触らない
+    # 音（audio / audio+dance の downbeat）で頭を決めたものは音が正しいので触らない。
+    # 人が映像で確かめて置いたカウント 1（manual。set_downbeat.py）も触らない
     phase_fix = 0.0
     phase_ran = False
     old_starts = [m["start"] for m in out]
-    if not (downbeat and downbeat.get("source") in ("audio", "audio+dance")):
+    if not (downbeat and downbeat.get("source") in TRUSTED_DOWNBEAT_SOURCES):
         old = [m["start"] for m in out]
         phase_ran = True
         sw_t = swap_times(summary)

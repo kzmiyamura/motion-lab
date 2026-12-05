@@ -21,6 +21,7 @@
 | どちらが前に出るか | 2 で **F が前**、L が後ろ。6 で L が前、F が後ろ | 【確認】https://www.salsavida.com/?p=26487 ・ https://en.wikipedia.org/wiki/Salsa_(dance) |
 | F の ET2 足運び | 1 で右足を小さく（準備）、2 で左足を大きく前へ | 【要約】https://www.salsaforums.com/threads/what-is-the-eddie-torres-technique.24330/post-274986 |
 | L の ET2 足運び | 1 が小さな後ろの準備、2 が後ろブレイク、3 が戻し。5 が前の準備、6 が前ブレイク、7 が戻し | 【確認】https://www.dance-forums.com/blog/salsa-on1-vs-on2-timing/ |
+| **踏む足（技によらず不変）** | **L: 1=左 2=右 3=左（4 休）5=右 6=左 7=右（8 休）。F はその逆: 1=右 2=左 3=右 5=左 6=右 7=左。** どの拍にどちらの足を踏むかは技に関係なく常に同じ。**前／後ろは技しだい**（ベーシックなら L は 2 で右足を大きく後ろ・6 で左足を大きく前、1 は左足を右足の少し後ろ、3 は左足を 1 の靴 1/4 前、5 は右足前、7 は右足を 5 の靴 1/4 後ろ。両足が揃う瞬間は無い。8AND・4AND から次の足が動き出す）。CBL・ターンでは前後が変わるので、前後の手がかりはベーシックの区間でだけ使う | 【ユーザー確認済み（3D ベーシック On2・2026-12-05 の訂正）】`src/engine/scriptedClip.ts` の `basicFootKeys`・`CBL_FOOT_SPEC` |
 | その他の On2 | チャチャ On2（2-3-4-4.5-5）、シンコペーテッド On2（2-3-4.5）、On Clave（2-3-5 など） | 【確認】https://thedancedojo.com/salsa-timing-on1-on2-on3/ |
 | 歴史 | Eddie Torres は On2 を発明したのではなく、**数えて教えられる形に整えた**。技に名前を付けた最初期の体系 | 【確認】https://www.salsavida.com/sf/on-2-new-york-style-salsa ・ https://www.salsavida.com/fr/instructors/eddie-torres/ |
 | 歴史（学術） | McMains の著書に「On-1 vs. On-2: Rhythm Debates」の章がある。1-2-3 / 5-6-7 で数える整理は Torres と June LaBerta による | 【要約】https://academic.oup.com/book/9865 ・ https://www.forsyths.co.uk/music/books/200288-mcmains-juliet-spinning-mambo-into-salsa.html |

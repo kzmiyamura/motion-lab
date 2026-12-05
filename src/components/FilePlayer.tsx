@@ -311,7 +311,23 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
     // 再生中に携帯を横に倒したときも合わせる
     mq.addEventListener?.('change', align);
     return () => mq.removeEventListener?.('change', align);
-  }, [source?.url, source?.isVideo, controlsMode, isExpanded, videoAspect]); // 枠の高さが動画の縦横比で変わった後にも合わせ直す
+  }, [source?.url, source?.isVideo, controlsMode, isExpanded, videoAspect]);
+
+  // 動画が変わったら縦横比を取り直す。iPhone は再生を押すまで寸法が来ないので、
+  // ThinkCentre の動画（/hls/<id>/playlist.m3u8）は同じ id のサムネイル（元動画の 1 コマ）から先に縦横比を取る
+  useEffect(() => {
+    setVideoAspect(null);
+    const m = source?.url ? /^(.*)\/hls\/([^/]+)\/playlist\.m3u8(?:[?#].*)?$/.exec(source.url) : null;
+    if (!m) return;
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (cancelled || !(img.naturalWidth > 0 && img.naturalHeight > 0)) return;
+      setVideoAspect(prev => prev ?? img.naturalWidth / img.naturalHeight);
+    };
+    img.src = `${m[1]}/thumbnails/${m[2]}.jpg`;
+    return () => { cancelled = true; };
+  }, [source?.url]); // 枠の高さが動画の縦横比で変わった後にも合わせ直す
 
   // マウント時に有効なトークンを復元（アプリ更新後も再認証不要）
   useEffect(() => {
@@ -1669,7 +1685,12 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
                 setDuration(mediaRef.current?.duration ?? 0);
                 if (mediaRef.current) mediaRef.current.playbackRate = slowRate;
                 const vw = mediaRef.current?.videoWidth ?? 0, vh = mediaRef.current?.videoHeight ?? 0;
-                setVideoAspect(vw > 0 && vh > 0 ? vw / vh : null);
+                if (vw > 0 && vh > 0) setVideoAspect(vw / vh);
+              }}
+              // iPhone の内蔵 HLS は loadedmetadata の時点で videoWidth/Height が 0 のことがあり、寸法は後の resize で来る
+              onResize={() => {
+                const vw = mediaRef.current?.videoWidth ?? 0, vh = mediaRef.current?.videoHeight ?? 0;
+                if (vw > 0 && vh > 0) setVideoAspect(vw / vh);
               }}
               onEnded={() => {
                 if (pseudoPlayingRef.current) {

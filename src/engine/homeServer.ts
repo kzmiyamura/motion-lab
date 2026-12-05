@@ -33,6 +33,8 @@ export interface HomeServerVideo {
   /** 変換中の進捗 0〜99。取れないときは null/未指定（「変換中…」のまま） */
   progress?: number | null;
   folderId: string | null;
+  /** 「今日の練習」⭐ を付けた日時（ISO）。付いていなければ null/未指定 */
+  pinnedAt?: string | null;
   createdAt: string;
 }
 
@@ -248,6 +250,14 @@ export async function listHomeServerVideos(baseUrl: string): Promise<HomeServerV
   return data.videos ?? [];
 }
 
+/** 1 本だけ取得。サーバーに無い（消された）ときは null。通信エラーは例外 */
+export async function getHomeServerVideo(baseUrl: string, id: string): Promise<HomeServerVideo | null> {
+  const res = await fetch(`${baseUrl}/api/videos/${encodeURIComponent(id)}`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new HomeServerApiError(`動画の取得に失敗しました: HTTP ${res.status}`);
+  return await res.json() as HomeServerVideo;
+}
+
 export function resolveHomeServerUrl(baseUrl: string, path: string | null): string | null {
   if (!path) return null;
   return `${baseUrl}${path}`;
@@ -261,7 +271,7 @@ export async function deleteHomeServerVideo(baseUrl: string, id: string): Promis
 export async function updateHomeServerVideo(
   baseUrl: string,
   id: string,
-  fields: { title?: string; folderId?: string | null },
+  fields: { title?: string; folderId?: string | null; pinned?: boolean },
 ): Promise<void> {
   const res = await fetch(`${baseUrl}/api/videos/${id}`, {
     method: 'PATCH',

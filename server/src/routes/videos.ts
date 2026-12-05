@@ -17,7 +17,8 @@ import { jobDirOf } from '../jobWorker.js';
 import { toPublicJob } from './jobs.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const STORAGE_DIR = path.resolve(__dirname, '../../storage');
+// MOTION_LAB_STORAGE: 動作確認用に別の保存先を使うための上書き（未設定なら従来どおり server/storage）
+export const STORAGE_DIR = process.env.MOTION_LAB_STORAGE ? path.resolve(process.env.MOTION_LAB_STORAGE) : path.resolve(__dirname, '../../storage');
 export const ORIGINALS_DIR = path.join(STORAGE_DIR, 'originals');
 export const HLS_DIR = path.join(STORAGE_DIR, 'hls');
 export const THUMBNAILS_DIR = path.join(STORAGE_DIR, 'thumbnails');
@@ -51,6 +52,8 @@ function toPublicVideo(row: VideoRow) {
     // 変換中だけ。長さが取れない・まだ始まっていないときは null（フロントは「変換中…」のまま）
     progress: row.status === 'processing' ? (conversionProgress.get(row.id) ?? null) : null,
     folderId: row.folder_id,
+    // 「今日の練習」⭐ を付けた日時。付いていなければ null
+    pinnedAt: row.pinned_at,
     createdAt: row.created_at,
   };
 }
@@ -151,9 +154,11 @@ videosRouter.patch('/:id', requireWriteToken, (req, res) => {
   const row = getVideo(req.params.id);
   if (!row) return res.status(404).json({ error: 'not found' });
 
-  const body = req.body as { title?: string; folderId?: string | null };
-  const fields: { title?: string; folderId?: string | null } = {};
+  const body = req.body as { title?: string; folderId?: string | null; pinned?: boolean };
+  const fields: { title?: string; folderId?: string | null; pinned?: boolean } = {};
   if (typeof body.title === 'string' && body.title.trim()) fields.title = body.title.trim();
+  // 既に付いているものに true を送っても付けた日は変えない（二重タップや別端末との同時操作で日付が動かないように）
+  if (typeof body.pinned === 'boolean' && body.pinned !== (row.pinned_at !== null)) fields.pinned = body.pinned;
   if ('folderId' in body) fields.folderId = body.folderId;
 
   updateVideo(row.id, fields);

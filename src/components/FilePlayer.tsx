@@ -19,6 +19,7 @@ import { loadModelV2, modelFromJson, type RoleModel } from '../engine/poseClassi
 import { useBpmMeasure } from '../hooks/useBpmMeasure';
 import { ModeSwitcher } from './ModeSwitcher';
 import { SequenceView } from './SequenceView';
+import { shareVideoLink, videoShareUrl } from '../engine/videoLink';
 import { SpeedMeter } from './SpeedMeter';
 import { RotationMeter } from './RotationMeter';
 import styles from './FilePlayer.module.css';
@@ -102,6 +103,7 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
   const [duration, setDuration] = useState(0);
   // 動画の実際の縦横比（loadedmetadata 後）。携帯縦のミニで枠を動画にぴったり合わせるのに使う。取れるまで null（枠は 16:9）
   const [videoAspect, setVideoAspect] = useState<number | null>(null);
+  const [linkToast, setLinkToast] = useState('');
   const [volume, setVolume] = useState(1.0);
   const [isMuted, setIsMuted] = useState(false);
   /** requestVideoFrameCallback で実測したフレームレート（未検出時は null、コマ送りは30fps仮定にフォールバック） */
@@ -1817,6 +1819,19 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
                 <button className={styles.homeBtn} onClick={goHome} title="ファイル選択に戻る">⌂</button>
                 <p className={styles.fileName} title={source.name}>{source.name}</p>
                 <div className={styles.sizeButtons}>
+                  {thinkCentreVideoId && source.isHls && (
+                    <button
+                      className={styles.sizeBtn}
+                      title="この動画へのリンクを共有"
+                      onClick={async () => {
+                        const r = await shareVideoLink(videoShareUrl(thinkCentreVideoId), source.name);
+                        if (r === 'copied' || r === 'failed') {
+                          setLinkToast(r === 'copied' ? 'コピーしました' : '共有できませんでした');
+                          setTimeout(() => setLinkToast(""), 2500);
+                        }
+                      }}
+                    >🔗{linkToast && <span role="status"> {linkToast}</span>}</button>
+                  )}
                   <button
                     className={`${styles.sizeBtn} ${isTheater ? styles.sizeBtnActive : ''}`}
                     onClick={() => setPlayerSize(s => s === 'theater' ? 'normal' : 'theater')}

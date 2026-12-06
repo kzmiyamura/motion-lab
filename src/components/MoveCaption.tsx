@@ -1,17 +1,37 @@
-import { countText, type Caption } from '../engine/caption';
+import { countText, spiralGeometry, type Caption, type SpiralInfo } from '../engine/caption';
 import styles from './MoveCaption.module.css';
 
+/** ターン中の渦巻き矢印（SVG）。向きは矢じりの向きで分かる（文字の説明は上の列に出す） */
+function Spiral({ info, testId }: { info: SpiralInfo; testId: string }) {
+  const g = spiralGeometry(info.direction);
+  return (
+    <div className={`${styles.spiral} ${styles[`spiral_${info.side}`]}`} data-testid={`${testId}-spiral`} data-direction={info.direction}>
+      <svg viewBox="-52 -52 104 104" className={styles.spiralSvg} aria-hidden="true">
+        <path d={g.d} className={styles.spiralOutline} />
+        <polygon points={g.head} className={styles.spiralHeadOutline} />
+        <path d={g.d} className={styles.spiralLine} />
+        <polygon points={g.head} className={styles.spiralHead} />
+      </svg>
+    </div>
+  );
+}
+
 /**
- * 動画・コマ画像に重ねる解説の字。大見出し（技の頭の 1 拍）＋大きなカウント数字と小さな説明。
- * 半透明（人物が透けて見える）。タップは素通し（pointer-events: none）。
- * めくり（FlipView）と技クリップ（MoveClipPlayer）で共通。
+ * 動画・コマ画像に重ねる解説（リーダー向け）。主役は「リーダーが何をするか」の文。
+ * 技の頭の 1 拍は技名の大見出し、ターン中は渦巻き矢印、カウントの数字は隅に小さく薄く。
+ * 半透明（人物が透けて見える）。タップは素通し（pointer-events: none）。めくりと技クリップで共通。
  */
 export function MoveCaption({ caption, testId = 'flip-caption' }: { caption: Caption; testId?: string }) {
-  const { headline, count, label, faint } = caption;
-  if (!headline && !count && !label) return null;
+  const { headline, action, count, label, faint, spiral } = caption;
+  if (!headline && !action && !count && !label && !spiral) return null;
   return (
     <div className={styles.root} aria-live="off">
-      {headline && <div className={styles.headline} data-testid={`${testId}-headline`}>{headline}</div>}
+      <div className={styles.top}>
+        {headline && <div className={styles.headline} data-testid={`${testId}-headline`}>{headline}</div>}
+        {action && <div className={styles.action} data-testid={`${testId}-action`}>{action}</div>}
+        {spiral && <div className={styles.spiralLabel} data-testid={`${testId}-spiral-label`}>{spiral.label}</div>}
+      </div>
+      {spiral && <Spiral info={spiral} testId={testId} />}
       {(count || label) && (
         <div className={styles.band} data-testid={testId}>
           {count && <span className={`${styles.count} ${faint ? styles.faint : ''}`}>{countText(count, faint)}</span>}

@@ -1,4 +1,4 @@
-/* 動画・コマに重ねる解説の字。半透明で人物が透けて見える。タップは素通し */
+/* 動画・コマに重ねる解説の字（リーダー向け）。半透明で人物が透けて見える。タップは素通し */
 .root {
   position: absolute;
   inset: 0;
@@ -12,7 +12,15 @@
   overflow: hidden;
 }
 
-/* 技の頭の 1 拍: 技名の大見出し（上） */
+/* 上: 技の頭の 1 拍は技名（黄）、その下に「リーダーが何をするか」 */
+.top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 100%;
+}
+
 .headline {
   max-width: 100%;
   padding: 0.15rem 0.6rem;
@@ -30,36 +38,90 @@
   text-shadow: 0 2px 4px rgba(0, 0, 0, 0.8);
 }
 
-/* カウントの数字＋小さな説明（下） */
-.band {
-  margin-top: auto;
-  align-self: flex-start; /* 左下: 足元（中央）に重ねない */
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.5rem;
+.action {
   max-width: 100%;
-  padding: 0.1rem 0.7rem;
+  padding: 0.2rem 0.7rem;
   border-radius: 10px;
   background: rgba(0, 0, 0, 0.35);
-  opacity: 0.92;
-  line-height: 1.05;
-}
-
-.count {
-  font-size: clamp(2.6rem, 11vmin, 4.2rem);
-  font-weight: 900;
   color: #fff;
-  font-variant-numeric: tabular-nums;
+  opacity: 0.92;
+  font-size: clamp(1.05rem, 4.6vmin, 1.7rem);
+  font-weight: 900;
+  line-height: 1.25;
+  text-align: center;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   -webkit-text-stroke: 0.04em rgba(0, 0, 0, 0.8);
   paint-order: stroke fill;
   text-shadow: 0 2px 5px rgba(0, 0, 0, 0.85);
 }
 
-/* 自信が低い行: 薄く */
-.faint { opacity: 0.55; }
+/* ターンの渦巻き: 回る人の上半身のあたり（左右は女性の画面上の位置）。半透明で顔を完全には隠さない */
+.spiral {
+  position: absolute;
+  top: 34%;
+  width: min(36%, 9rem);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1rem;
+  opacity: 0.72;
+  transform: translateX(-50%);
+}
+.spiral_left { left: 26%; }
+.spiral_center { left: 50%; }
+.spiral_right { left: 74%; }
+.spiralSvg { width: 100%; height: auto; overflow: visible; }
+.spiralOutline { fill: none; stroke: rgba(0, 0, 0, 0.8); stroke-width: 11; stroke-linecap: round; stroke-linejoin: round; }
+.spiralHeadOutline { fill: rgba(0, 0, 0, 0.8); stroke: rgba(0, 0, 0, 0.8); stroke-width: 6; stroke-linejoin: round; }
+.spiralLine { fill: none; stroke: #ffd84d; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+.spiralHead { fill: #ffd84d; }
+.spiralLabel {
+  max-width: 100%;
+  padding: 0.1rem 0.6rem;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.4);
+  color: #ffd84d;
+  opacity: 0.92;
+  font-size: clamp(0.95rem, 4vmin, 1.35rem);
+  font-weight: 900;
+  line-height: 1.2;
+  text-align: center;
+  text-shadow: 0 1px 3px #000;
+}
+
+/* 隅に小さく: カウントの数字と見どころの説明（位相が外れていても主役にしない） */
+.band {
+  margin-top: auto;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  max-width: 100%;
+  padding: 0.05rem 0.5rem;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.3);
+  opacity: 0.85;
+  line-height: 1.1;
+}
+
+.count {
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+  text-shadow: 0 1px 3px #000;
+}
+
+/* 自信が低い行: さらに薄く */
+.faint { opacity: 0.45; }
 
 .label {
-  font-size: clamp(0.85rem, 3.4vmin, 1.2rem);
+  font-size: 0.85rem;
   font-weight: 800;
   color: #fff;
   overflow-wrap: anywhere;

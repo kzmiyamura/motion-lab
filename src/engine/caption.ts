@@ -3,36 +3,41 @@ import {
   type FlipFrame, type FlipSource, type FrameSpan, type MoveWindow,
 } from './flipView';
 import { countAtTime, segIndexAt, type Timeline } from './practice';
-import type { SheetRow } from './choreoSheet';
+import { fmtRotations, type SheetRow } from './choreoSheet';
 
 /**
- * 動画・コマ画像に重ねる解説の字（技名の大見出し・カウントの数字・足の説明）を決める純粋な関数。
- * 画像には焼き込まず、アプリ側の HTML で重ねる（カウントの位相を後で直しても自動で正しくなる）。
- * めくり（FlipView）と技クリップ（MoveClipPlayer）が同じ関数を使う = 同じ字が出る。
+ * 動画・コマ画像に重ねる解説の字を決める純粋な関数（リーダー向け）。
+ * 主役は「リーダーが何をするか」（steps の leader の文）。カウントの数字は位相が動画によって外れることがあるので小さく添えるだけ。
+ * ターンのある技は、回っている間だけ「どちらの手で・どっち回しか」の渦巻き矢印を重ねる。
+ * 画像には焼き込まず、アプリ側の HTML/SVG で重ねる。めくり（FlipView）と技クリップ（MoveClipPlayer）が同じ関数を使う = 同じ字が出る。
  */
+
+/** 渦巻き矢印の材料 */
+export type SpiralInfo = {
+  /** left = 反時計回り（上から見て左回り）、right = 時計回り */
+  direction: 'left' | 'right';
+  /** 「男 左手で 女が左回り ×1½」 */
+  label: string;
+  /** 画面のどこに置くか（回る人の上半身のあたり）。分からなければ center */
+  side: 'left' | 'center' | 'right';
+};
 
 export type Caption = {
   /** 技の頭（最初の約 1 拍）だけ: 技名。それ以外は空 */
   headline: string;
-  /** 「2」「2&」。拍が分からなければ空 */
+  /** リーダーの動作（前半 4 拍は steps[0]、後半は steps[1] の leader）。steps が無ければ空 */
+  action: string;
+  /** 「2」「2&」。拍が分からなければ空（小さく添える） */
   count: string;
-  /** 「男 右足」「通過」など。無ければ空 */
+  /** 見どころの小さな説明（「通過」「回り始め」など）。足の説明（男 右足）は出さない */
   label: string;
   /** 自信が低い行（カウントを薄く・「?」を付ける） */
   faint: boolean;
+  /** ターン中だけ: 渦巻き矢印 */
+  spiral: SpiralInfo | null;
 };
 
-export const EMPTY_CAPTION: Caption = { headline: '', count: '', label: '', faint: false };
-
-/** On2 で男が踏む足（1 左・2 右・3 左・5 右・6 左・7 右。女は逆。4・8 は踏まない）。前後は技しだいなので書かない */
-const ON2_LEADER_LEG: Record<number, '左' | '右'> = { 1: '左', 2: '右', 3: '左', 5: '右', 6: '左', 7: '右' };
-
-/** 密なコマ（flip[]）が無いときの足の説明（サーバーの flip[].label と同じ書き方「男 右足」） */
-export function fallbackLegLabel(count: number, timing: 'on1' | 'on2'): string {
-  if (timing !== 'on2') return '';
-  const leg = ON2_LEADER_LEG[count];
-  return leg ? `男 ${leg}足` : '';
-}
+export const EMPTY_CAPTION: Caption = { headline: '', action: '', count: '', label: '', faint: false, spiral: null };
 
 /** 技の頭の約 1 拍（この間だけ技名の大見出しを出す） */
 export function isHeadlineTime(t: number, winStart: number, beatSec: number): boolean {
@@ -49,6 +54,105 @@ export function countText(count: string, faint: boolean): string {
   return count && faint ? `${count}?` : count;
 }
 
+// ─── リーダーの動作 ───
+
+/** 技の頭からの経過（秒）に当たる steps の行。前半 4 拍は 1 行目、後半は 2 行目（拍ごとでなく半分の粗さ＝位相が多少ずれても破綻しにくい） */
+export function leaderAction(steps: SheetRow['steps'], offsetSec: number, beatSec: number): string {
+  if (!steps.length) return '';
+  const i = Math.min(steps.length - 1, Math.max(0, Math.floor(offsetSec / (4 * beatSec) + 1e-9)));
+  return steps[i].leader.trim();
+}
+
+// ─── 小さな説明 ───
+
+/** 足の説明（「男 右足」「男 右足を後ろ」）と「&」だけの印は Aa では出さない */
+export function isLegLabel(label: string): boolean {
+  return label === '&' || /^男\s?[左右]足/.test(label);
+}
+
+function keyLabel(label: string): string {
+  return isLegLabel(label) ? '' : label;
+}
+
+// ─── ターンの渦巻き ───
+
+/** ターン中のコマの印（サーバーの flip[].label） */
+const TURN_LABEL = /回り始め|回り中|回転中|向き直り/;
+
+const HAND_OF_HOLD = { LR: '左', RR: '右', RL: '右', LL: '左' } as const;
+
+/**
+ * ターンの区間（メディア時刻 [s, e)）。ターンのコマの印があればその最初のコマから約 3.5 拍、
+ * 無ければ技の 2〜5 拍目。ターンの無い行は null
+ */
+export function turnRange(
+  row: Pick<SheetRow, 'diagram'>, frames: FlipFrame[] | null, spans: FrameSpan[] | null, win: MoveWindow, beatSec: number,
+): [number, number] | null {
+  if (!row.diagram?.turn) return null;
+  let s = win.start + beatSec;
+  let e = win.start + 5 * beatSec;
+  if (frames && spans) {
+    const i = frames.findIndex(f => TURN_LABEL.test(f.label ?? ''));
+    if (i >= 0 && spans[i]) { s = spans[i].start; e = s + 3.5 * beatSec; }
+  }
+  return [Math.max(s, win.start), win.end > win.start ? Math.min(e, win.end) : e];
+}
+
+const DIR_WORD = { left: '左回り', right: '右回り' } as const;
+
+/** 渦巻きの説明。手は男の手が先（LR = 男左×女右）。つなぎ方が分からなければ手は書かない */
+export function spiralInfo(row: Pick<SheetRow, 'diagram'>, offsetSec: number, beatSec: number): SpiralInfo | null {
+  const dg = row.diagram;
+  const turn = dg?.turn;
+  if (!dg || !turn || !turn.direction) return null;
+  const rot = turn.rotations ? ` ×${fmtRotations(turn.rotations)}` : '';
+  const dir = DIR_WORD[turn.direction];
+  const first = offsetSec < 4 * beatSec;
+  const fSide = (first ? dg.followerStart : dg.followerEnd) ?? dg.followerStart ?? dg.followerEnd;
+  const opposite = (s: 'left' | 'right') => (s === 'left' ? 'right' : 'left');
+  let label: string;
+  let side: SpiralInfo['side'] = 'center';
+  if (turn.by === 'leader') {
+    label = `男が${dir}${rot}`;
+    side = fSide ? opposite(fSide) : 'center';
+  } else if (turn.by === 'both') {
+    label = `2人とも${dir}${rot}`;
+  } else {
+    const hand = dg.hold ? `男 ${HAND_OF_HOLD[dg.hold]}手で ` : '';
+    label = `${hand}女が${dir}${rot}`;
+    side = fSide ?? 'center';
+  }
+  return { direction: turn.direction, label, side };
+}
+
+/** 渦巻き矢印の線（SVG の path。中心 (0,0)、半径 rMax まで）と矢じり。direction=left は反時計回りに外へ巻く */
+export function spiralGeometry(direction: 'left' | 'right', turns = 1.75, rMax = 40, steps = 90): {
+  d: string; head: string; points: [number, number][];
+} {
+  const sign = direction === 'right' ? 1 : -1; // SVG は y が下向き: 角度が増える向き = 時計回り
+  const pts: [number, number][] = [];
+  const total = turns * 2 * Math.PI;
+  for (let i = 0; i <= steps; i++) {
+    const th = (i / steps) * total;
+    const r = 4 + (rMax - 4) * (i / steps);
+    const a = sign * th - Math.PI / 2;
+    pts.push([r * Math.cos(a), r * Math.sin(a)]);
+  }
+  const d = pts.map((p, i) => `${i ? 'L' : 'M'} ${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' ');
+  // 矢じり: 終点で進行方向に向ける
+  const [x1, y1] = pts[pts.length - 3];
+  const [x2, y2] = pts[pts.length - 1];
+  const ang = Math.atan2(y2 - y1, x2 - x1);
+  const L = 13, W = 8;
+  const bx = x2 - L * Math.cos(ang), by = y2 - L * Math.sin(ang);
+  const nx = -Math.sin(ang), ny = Math.cos(ang);
+  const f = (v: number) => v.toFixed(1);
+  const head = `${f(x2 + 3 * Math.cos(ang))},${f(y2 + 3 * Math.sin(ang))} ${f(bx + W * nx)},${f(by + W * ny)} ${f(bx - W * nx)},${f(by - W * ny)}`;
+  return { d, head, points: pts };
+}
+
+// ─── めくり・クリップ ───
+
 /** めくり: 今のコマ（idx）の字。見出しは技の頭の 1 拍の間 */
 export function flipCaption(
   frames: FlipFrame[], spans: FrameSpan[], idx: number, row: SheetRow, win: MoveWindow, beatSec: number,
@@ -58,18 +162,23 @@ export function flipCaption(
   const capIdx = captionIndex(frames, cur); // 1/4 拍のコマは直前の拍の字を保つ
   const f = frames[capIdx];
   const spanStart = spans[cur]?.start ?? win.start;
+  const off = spanStart - win.start;
+  const range = turnRange(row, frames, spans, win, beatSec);
+  const inTurn = !!range && spanStart >= range[0] - 1e-6 && spanStart < range[1];
   return {
     headline: isHeadlineTime(spanStart, win.start, beatSec) ? row.name : '',
+    action: leaderAction(row.steps, off, beatSec),
     count: frameCount(f),
-    label: frameLabel(f, capIdx, row.startPos),
+    label: keyLabel(frameLabel(f, capIdx, row.startPos)),
     faint: isUncertainRow(row),
+    spiral: inTurn ? spiralInfo(row, off, beatSec) : null,
   };
 }
 
 /**
  * 技クリップ: 動画の時刻 t（メディア時刻。0.5 倍速でも同じ）の字。
  * 技の区間・拍は flipView の moveWindow / frameSpans と同じ計算（新しく位相を計算しない）。
- * 密なコマ（flip[]）があればその count/label（めくりと同じ字）、無ければ timeline の拍と On2 の足の表。
+ * 密なコマ（flip[]）があればその count/label（めくりと同じ字）、無ければ timeline の拍だけ。
  */
 export function clipCaption(
   tl: Timeline, t: number, flips: Map<number, FlipSource> | undefined, rows: SheetRow[] | undefined,
@@ -89,10 +198,27 @@ export function clipCaption(
     const spans = frameSpans(src.frames, win, tl.beatSec);
     const i = frameAt(spans, t);
     const c = flipCaption(src.frames, spans, i, row, win, tl.beatSec);
-    return { ...c, headline };
+    // 動作と渦巻きは「いまの時刻」で判定（コマの頭ではなく）
+    const range = turnRange(row, src.frames, spans, win, tl.beatSec);
+    const inTurn = !!range && t >= range[0] && t < range[1];
+    return {
+      ...c, headline,
+      action: leaderAction(row.steps, t - win.start, tl.beatSec),
+      spiral: inTurn ? spiralInfo(row, t - win.start, tl.beatSec) : null,
+    };
   }
   const n = countAtTime(tl, t);
-  return { headline, count: String(n), label: fallbackLegLabel(n, tl.timing), faint };
+  const off = t - seg.start;
+  const range = row ? turnRange(row, null, null, { start: seg.start, end: seg.end }, tl.beatSec) : null;
+  const inTurn = !!range && t >= range[0] && t < range[1];
+  return {
+    headline,
+    action: row ? leaderAction(row.steps, off, tl.beatSec) : '',
+    count: String(n),
+    label: '',
+    faint,
+    spiral: row && inTurn ? spiralInfo(row, off, tl.beatSec) : null,
+  };
 }
 
 // ─── 表示/非表示の記憶（localStorage。読めなくても動く） ───

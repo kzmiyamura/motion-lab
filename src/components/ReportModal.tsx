@@ -243,6 +243,11 @@ export function ReportModal({ jobId, videoTitle, baseUrl, videoUrl, onClose }: P
     });
     return out;
   }, [wide, sheet, framesIndex, moveFrames, resolveFrameUrl]);
+  // 技クリップの解説の文字: めくりと同じ flip[]（count/label）を使う
+  const clipFlips = useMemo(
+    () => (sheet && framesIndex ? parseFlipIndex(framesIndex, sheet.rows, resolveFrameUrl) : undefined),
+    [sheet, framesIndex, resolveFrameUrl],
+  );
   const switchView = (v: 'flip' | 'list') => {
     if (v === 'flip') {
       if (practice.session) { setFlipAt(practice.current); practice.close(); }
@@ -301,6 +306,8 @@ export function ReportModal({ jobId, videoTitle, baseUrl, videoUrl, onClose }: P
                   label={practice.session.label}
                   onClose={practice.close}
                   onCurrent={practice.setCurrent}
+                  flips={clipFlips}
+                  rows={sheet.rows}
                 />
               )}
               <ReportViewToggle view="list" onChange={switchView} />

@@ -1,0 +1,67 @@
+/* 動画・コマに重ねる解説の字。半透明で人物が透けて見える。タップは素通し */
+.root {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--cap-top, 0.4rem) 0.5rem 0.45rem;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+/* 技の頭の 1 拍: 技名の大見出し（上） */
+.headline {
+  max-width: 100%;
+  padding: 0.15rem 0.6rem;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.35);
+  color: #ffd84d;
+  opacity: 0.92;
+  font-size: clamp(1.15rem, 5.4vmin, 2rem);
+  font-weight: 900;
+  line-height: 1.15;
+  text-align: center;
+  overflow-wrap: anywhere;
+  -webkit-text-stroke: 0.04em rgba(0, 0, 0, 0.75);
+  paint-order: stroke fill;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.8);
+}
+
+/* カウントの数字＋小さな説明（下） */
+.band {
+  margin-top: auto;
+  align-self: flex-start; /* 左下: 足元（中央）に重ねない */
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  max-width: 100%;
+  padding: 0.1rem 0.7rem;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.35);
+  opacity: 0.92;
+  line-height: 1.05;
+}
+
+.count {
+  font-size: clamp(2.6rem, 11vmin, 4.2rem);
+  font-weight: 900;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  -webkit-text-stroke: 0.04em rgba(0, 0, 0, 0.8);
+  paint-order: stroke fill;
+  text-shadow: 0 2px 5px rgba(0, 0, 0, 0.85);
+}
+
+/* 自信が低い行: 薄く */
+.faint { opacity: 0.55; }
+
+.label {
+  font-size: clamp(0.85rem, 3.4vmin, 1.2rem);
+  font-weight: 800;
+  color: #fff;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 3px #000, 0 0 8px rgba(0, 0, 0, 0.85);
+}

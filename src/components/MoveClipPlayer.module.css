@@ -183,3 +183,27 @@
   color: var(--color-fg-dim);
   background: var(--color-ui-dark2);
 }
+
+/* 解説の文字: 上の「今の技・次の技」と下の 1〜8 の行の間 */
+.capWrap {
+  position: absolute;
+  inset: 1.7rem 0 2.1rem;
+  pointer-events: none;
+}
+
+.capToggle {
+  border: 1px solid var(--color-border2, #2a2a4a);
+  background: transparent;
+  color: var(--color-fg);
+  border-radius: 6px;
+  min-width: 2rem;
+  min-height: 1.8rem;
+  font-size: 0.8rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.capToggleOn {
+  border-color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 25%, transparent);
+}

@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import type { ChoreoSheetData, MoveFrameSet, SheetRow } from '../engine/choreoSheet';
 import {
-  FLIP_SPEEDS, clampPage, dragOffset, captionIndex, frameAt, frameCaption, frameCount, frameLabel, frameSpans, keyStep, loadFlipSpeed, loopTime,
+  FALLBACK_BEAT_SEC, FLIP_SPEEDS, clampPage, dragOffset, captionIndex, frameAt, frameCaption, frameSpans, keyStep, loadFlipSpeed, loopTime,
   moveWindow, pageLabel, parseFlipIndex, preloadUrls, saveFlipSpeed, sourceFromFrameSet, splitStrip, swipeStep,
   type FlipFrame, type FlipSource, type FlipSpeed, type MoveWindow,
 } from '../engine/flipView';
 import { BeatScheduler, VirtualClock, buildTimeline, type Timeline } from '../engine/practice';
 import { practiceAudio } from '../engine/practiceAudio';
 import { MoveDiagram } from './MoveDiagram';
+import { MoveCaption, CaptionToggle } from './MoveCaption';
+import { flipCaption, loadCaptionsOn, saveCaptionsOn } from '../engine/caption';
 import { FlowList } from './FlowList';
 import { useWideScreen } from '../hooks/useWideScreen';
 import sheetStyles from './ChoreoSheet.module.css';
@@ -107,9 +109,12 @@ type FlipbookProps = {
   timeline: Timeline | null;
   playing: boolean;
   onPlaying: (p: boolean) => void;
+  /** 解説の文字を重ねるか（「Aa」で切り替え。localStorage に覚える） */
+  captionsOn: boolean;
+  onCaptions: (on: boolean) => void;
 };
 
-function Flipbook({ row, source, beatSec, speed, onSpeed, clicks, onClicks, timeline, playing, onPlaying }: FlipbookProps) {
+function Flipbook({ row, source, beatSec, speed, onSpeed, clicks, onClicks, timeline, playing, onPlaying, captionsOn, onCaptions }: FlipbookProps) {
   const strip = useStripFrames(source);
   const frames: FlipFrame[] = useMemo(() => {
     if (!source) return [];
@@ -209,8 +214,11 @@ function Flipbook({ row, source, beatSec, speed, onSpeed, clicks, onClicks, time
   const capIdx = cur ? captionIndex(frames, curIdx) : 0;
   const capFrame = cur ? frames[capIdx] : undefined;
   const caption = capFrame ? frameCaption(capFrame, capIdx, row.startPos) : '';
-  const countWord = capFrame ? frameCount(capFrame) : '';
-  const labelWord = capFrame ? frameLabel(capFrame, capIdx, row.startPos) : '';
+  // 重ねる字（技の頭の 1 拍は技名の大見出し、拍ごとに大きなカウント＋小さな説明）。engine/caption.ts
+  const overlay = useMemo(
+    () => flipCaption(frames, spans, curIdx, row, win, beatSec && beatSec > 0 ? beatSec : FALLBACK_BEAT_SEC),
+    [frames, spans, curIdx, row, win, beatSec],
+  );
 
   return (
     <div className={styles.flipbook}>
@@ -237,12 +245,7 @@ function Flipbook({ row, source, beatSec, speed, onSpeed, clicks, onClicks, time
         {frames.length === 0 && (!source || (source.kind === 'strip' && !strip.measured)) && (
           <p className={styles.noPhoto}>{source ? '読み込み中…' : 'この技の写真はまだありません'}</p>
         )}
-        {cur && (countWord || labelWord) && (
-          <div className={styles.caption} data-testid="flip-caption" aria-live="off">
-            {countWord && <span className={styles.capCount}>{countWord}</span>}
-            {labelWord && <span className={styles.capLabel}>{labelWord}</span>}
-          </div>
-        )}
+        {cur && captionsOn && <MoveCaption caption={overlay} />}
         {frames.length > 1 && (
           <span className={styles.frameNo} aria-hidden="true">{idx + 1}/{frames.length}</span>
         )}
@@ -273,6 +276,8 @@ function Flipbook({ row, source, beatSec, speed, onSpeed, clicks, onClicks, time
             </button>
           ))}
         </div>
+        <CaptionToggle on={captionsOn} onChange={onCaptions}
+          className={`${styles.ctl} ${captionsOn ? styles.ctlOn : ''}`} />
         {timeline && (
           <button type="button" aria-pressed={clicks} title="カウントのクリック"
             className={`${styles.ctl} ${clicks ? styles.ctlOn : ''}`}
@@ -449,6 +454,7 @@ export function FlipView({
   });
   const [speed, setSpeedState] = useState<FlipSpeed>(loadFlipSpeed);
   const [clicks, setClicks] = useState(false);
+  const [captionsOn, setCaptionsOn] = useState(loadCaptionsOn);
   const [playing, setPlaying] = useState(() => !prefersReducedMotion());
   const goRef = useRef<((step: -1 | 1) => void) | null>(null);
 
@@ -552,6 +558,8 @@ export function FlipView({
           timeline={timeline}
           playing={playing}
           onPlaying={setPlaying}
+          captionsOn={captionsOn}
+          onCaptions={on => { setCaptionsOn(on); saveCaptionsOn(on); }}
         />
         <div className={styles.bar}>
           <div className={styles.seg} role="group" aria-label="表示">

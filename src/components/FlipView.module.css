@@ -524,24 +524,38 @@
   display: flex;
   align-items: center;
   gap: 0.3rem;
+  width: 100%;
   min-width: 0;
-  min-height: 2.9rem; /* 指で押しやすい高さ（約 46px） */
-  padding: 0 0.5rem;
-  border: 0;
-  background: transparent;
-  color: var(--color-fg-dim, #6060a0);
-  font-size: 0.78rem;
+  /* ボタンだと分かる形にして、押せる範囲を広げる（約 54px。文字だけの見た目だとどこを押せばいいか分かりにくかった） */
+  min-height: 3.4rem;
+  padding: 0.25rem 0.6rem;
+  border: 1px solid var(--color-border2, #2a2a4a);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-accent, #7c6bff) 12%, transparent);
+  color: var(--color-fg, #e0e0ff);
+  font-size: 0.8rem;
   cursor: pointer;
   text-align: left;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.navBtn:active:not(:disabled) {
+  background: color-mix(in srgb, var(--color-accent, #7c6bff) 35%, transparent);
 }
 
 .navBtn > span[aria-hidden] {
-  font-size: 1.3rem;
+  font-size: 1.6rem;
+  line-height: 1;
   color: var(--color-fg, #e0e0ff);
 }
 
 .navBtn:disabled {
   cursor: default;
+  border-color: transparent;
+  background: transparent;
 }
 
 .navNext {

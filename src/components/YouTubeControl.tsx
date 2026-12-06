@@ -9,6 +9,8 @@ import { VideoGrid } from './VideoGrid';
 import { SearchPanel } from './SearchPanel';
 import { TabShareAnalyzer } from './TabShareAnalyzer';
 import { useWakeLock } from '../hooks/useWakeLock';
+import { useControlsMode } from '../hooks/useControlsMode';
+import { MiniControlBar, MiniSwitchButton } from './MiniControlBar';
 import styles from './YouTubeControl.module.css';
 
 const HISTORY_KEY = 'motionlab:yt-history';
@@ -89,6 +91,7 @@ export function YouTubeControl({
   const [controlsVisible, setControlsVisible] = useState(false);
   const [searchHasResults, setSearchHasResults] = useState(false);
   const [isMirrored, setIsMirrored] = useState(false);
+  const [controlsMode, chooseControlsMode] = useControlsMode();
 
   const [seekPos, setSeekPos] = useState(0);
   const [beat1VideoTime, setBeat1VideoTime] = useState<number | null>(null);
@@ -208,7 +211,7 @@ export function YouTubeControl({
   //   isFullscreen: 全画面切替時も同様
   // その他の参照は安定した ref なので追加不要
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [videoId, playerSize, isFullscreen]);
+  }, [videoId, playerSize, isFullscreen, controlsMode]);
 
   // ── BPM / Audio ───────────────────────────────────────────────────────
   const handleMeasuredBpm = useCallback((measured: number) => {
@@ -365,9 +368,42 @@ export function YouTubeControl({
       ? styles.videoPlayerOuter
       : styles.playerWrapper;
 
+  // ミニ: 状態・処理はフルと同じもの（video.*・playerRef）を使う。YouTube の IFrame API には本当のコマ送りが無く、
+  // コマ送りは seekTo の刻み（useVideoTraining.stepFrame）。ミラーは動画表示のときだけ。
+  const onAbLoopTap = () => {
+    if (video.loopStart === null) { video.markLoop('start'); return; }
+    if (video.loopEnd === null) {
+      let t = 0;
+      try { t = playerRef.current?.getCurrentTime?.() ?? 0; } catch { /* ignore */ }
+      if (t > video.loopStart) { video.markLoop('end'); video.setIsLooping(true); } else video.markLoop('start');
+      return;
+    }
+    video.clearLoop();
+  };
+  const miniControls = (
+    <MiniControlBar
+      currentTime={seekPos}
+      duration={duration}
+      onSeek={t => {
+        setSeekPos(t); setBeat1VideoTime(null);
+        try { playerRef.current?.seekTo(t, true); } catch { /* ignore */ }
+        showControls();
+      }}
+      playing={video.ytPlaying}
+      onTogglePlay={video.togglePlay}
+      onStep={video.stepFrame}
+      rate={viewMode === 'video' ? video.slowRate : undefined}
+      onRate={viewMode === 'video' ? (r => handleSlowRate(r as SlowRate)) : undefined}
+      ab={viewMode === 'video' ? { a: video.loopStart, b: video.loopEnd, looping: video.isLooping, onTap: onAbLoopTap } : undefined}
+      mirror={viewMode === 'video' ? { on: isMirrored, onToggle: () => setIsMirrored(v => !v) } : undefined}
+      onFull={() => chooseControlsMode('full')}
+    />
+  );
+
   // Controls rendered in both normal and theater/fullscreen
-  const controls = (
+  const controls = controlsMode === 'mini' ? miniControls : (
     <>
+      <div className={styles.modeSwitchRow}><MiniSwitchButton onClick={() => chooseControlsMode('mini')} /></div>
       <div className={styles.seekRow}>
         <span className={styles.seekTime}>{formatTime(seekPos)}</span>
         <input

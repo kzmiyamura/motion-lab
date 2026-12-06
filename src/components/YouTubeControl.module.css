@@ -290,6 +290,8 @@
   height: 100% !important;
 }
 
+.modeSwitchRow { display: flex; justify-content: flex-end; }
+
 /* ── Seek bar ── */
 .seekRow {
   display: flex;

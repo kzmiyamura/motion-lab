@@ -1,0 +1,70 @@
+/* ── ミニ / フルの切替（フル側の「ミニに切替」） ── */
+.miniSwitchBtn {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--color-ui-dark2);
+  border: 1.5px solid var(--color-border2);
+  color: var(--color-ui-text);
+  font-size: 0.75rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.miniSwitchBtn:hover { border-color: var(--color-accent); }
+
+/* ── ミニコントロールバー（縦: シークの行＋ボタンの行 / 横: 1 行） ── */
+.miniBar {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas:
+    'seek seek'
+    'left right';
+  align-items: center;
+  gap: 4px 8px;
+}
+.miniSeek { grid-area: seek; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.miniSeekBar { flex: 1; min-width: 0; height: 28px; accent-color: var(--color-accent); cursor: pointer; }
+.miniTime {
+  font-size: 0.7rem;
+  color: var(--color-fg-dim);
+  min-width: 2.4rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.miniLeft { grid-area: left; display: flex; gap: 4px; }
+.miniRight { grid-area: right; display: flex; gap: 4px; justify-content: flex-end; min-width: 0; }
+
+.miniBtn {
+  min-width: 44px;
+  height: 44px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--color-ui-dark2);
+  border: 1.5px solid var(--color-border2);
+  color: var(--color-ui-text);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  touch-action: manipulation; user-select: none;
+  flex-shrink: 0;
+}
+.miniBtn:hover { border-color: var(--color-accent); }
+.miniPlay { font-size: 1.1rem; }
+.miniPlaying { background: #3a1e1e; border-color: #6a2a2a; color: #c06060; }
+.miniPlaying:hover { background: #3e2424; border-color: #803a3a; }
+.miniBtnActive { border-color: var(--color-accent); color: var(--color-accent); }
+.miniBtnOn { background: color-mix(in srgb, var(--color-accent) 18%, transparent); }
+.miniSwitch { color: var(--color-fg-dim); font-size: 0.72rem; }
+
+/* 携帯の横向き: 高さが足りないので 1 行（左: 再生・コマ / 中: シーク / 右: 速度・A-B・反転・フル）。左右はノッチを避ける */
+@media (orientation: landscape) and (max-height: 500px) {
+  .miniBar {
+    grid-template-columns: auto 1fr auto;
+    grid-template-areas: 'left seek right';
+    gap: 8px;
+    padding-left: max(0px, env(safe-area-inset-left));
+    padding-right: max(0px, env(safe-area-inset-right));
+  }
+}

@@ -7,6 +7,10 @@ import { practiceAudio } from '../engine/practiceAudio';
 import { useOnHidden, usePracticePrefs, useVideoSource } from '../hooks/usePractice';
 import { useWakeLock } from '../hooks/useWakeLock';
 import { PracticeControls } from './PracticeBar';
+import { MoveCaption, CaptionToggle } from './MoveCaption';
+import { EMPTY_CAPTION, clipCaption, loadCaptionsOn, saveCaptionsOn, type Caption } from '../engine/caption';
+import type { FlipSource } from '../engine/flipView';
+import type { SheetRow } from '../engine/choreoSheet';
 import styles from './MoveClipPlayer.module.css';
 
 type Props = {
@@ -22,6 +26,9 @@ type Props = {
   onClose: () => void;
   /** 今流れている技（行 index）が変わったら呼ぶ。カードを光らせ、画面をそこへ送るのに使う */
   onCurrent?: (rowIndex: number | null) => void;
+  /** 技ごとの密なコマ（index.json の flip[]）と行。解説の文字（めくりと同じ count/label）を出すのに使う。無ければ拍の数字と足の表で */
+  flips?: Map<number, FlipSource>;
+  rows?: SheetRow[];
 };
 
 /** video.play() は Promise を返さない環境（古いブラウザ・jsdom）がある */
@@ -45,7 +52,7 @@ const nowSec = () => (typeof performance !== 'undefined' ? performance.now() : D
  * - 動画が無い・再生できないときは、同じ時刻の流れを内部の時計で進めてカウントとカードの光だけで練習
  * - 画面が隠れたら（ロック・別アプリ）止める。音はタップで再開（iOS は操作の中でないと鳴らない）
  */
-export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, label, onClose, onCurrent }: Props) {
+export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, label, onClose, onCurrent, flips, rows }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const failed = useVideoSource(videoRef, src);
   const useVideo = !!src && !failed;
@@ -57,6 +64,11 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
   const [count, setCount] = useState<number | null>(null);
   const [cue, setCue] = useState<Cue | null>(null);
   const [audioOk, setAudioOk] = useState(true);
+  // 解説の文字（技名の大見出し・カウント・足）。動画の時刻から出すので 0.5 倍速でもずれない
+  const [captionsOn, setCaptionsOn] = useState(loadCaptionsOn);
+  const [cap, setCap] = useState<Caption>(EMPTY_CAPTION);
+  const capRef = useRef({ flips, rows });
+  useLayoutEffect(() => { capRef.current = { flips, rows }; });
 
   const range = useMemo(() => rangeOf(timeline, from, to), [timeline, from, to]);
   const [clock] = useState(() => new VirtualClock(nowSec));
@@ -222,6 +234,7 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
     let lastIdx: number | null = null;
     let lastCount = -1;
     let lastCueKey = '';
+    let lastCapKey = '';
     let lastAudio = true;
     const tick = () => {
       const { range: r, loop: lp, playing: pl, prefs: p, timeline: tl } = live.current;
@@ -237,6 +250,9 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
         lastTime.current = t;
         const c = countAtTime(tl, t);
         if (c !== lastCount) { lastCount = c; setCount(c); }
+        const cp = clipCaption(tl, t, capRef.current.flips, capRef.current.rows);
+        const cpKey = `${cp.headline}|${cp.count}|${cp.label}|${cp.faint}`;
+        if (cpKey !== lastCapKey) { lastCapKey = cpKey; setCap(cp); }
         const q = cueAt(tl, t, r, lp, 1);
         const key = `${q.current}/${q.next}/${q.soon}`;
         if (key !== lastCueKey) { lastCueKey = key; setCue(q); }
@@ -291,6 +307,8 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
     <div className={styles.player}>
       <div className={styles.bar}>
         <span className={styles.label}>{label}</span>
+        <CaptionToggle on={captionsOn} className={`${styles.capToggle} ${captionsOn ? styles.capToggleOn : ''}`}
+          onChange={on => { setCaptionsOn(on); saveCaptionsOn(on); }} />
         <button type="button" className={styles.close} onClick={onClose} aria-label="再生を閉じる">✕</button>
       </div>
       <div className={`${styles.stage} ${useVideo ? '' : styles.countsOnly}`}>
@@ -309,6 +327,10 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
           <div className={styles.bigCount} aria-hidden="true">
             <span className={accentClass(count) ?? ''}>{count}</span>
           </div>
+        )}
+        {captionsOn && useVideo && (
+          // 上の「今の技・次の技」と下の 1〜8 の行を避けて、その間に重ねる
+          <div className={styles.capWrap}><MoveCaption caption={cap} testId="clip-caption" /></div>
         )}
         {multi && cue && (
           <div className={styles.cue}>

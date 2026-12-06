@@ -155,6 +155,7 @@
 }
 
 .stage {
+  --cap-top: 3.2rem; /* 上の「めくり|一覧」バーの下に見出しを置く */
   position: relative;
   flex: 1;
   min-height: 0;

@@ -12,16 +12,13 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // 新しい SW は待機させ、画面の「再読み込み」を押したときだけ切り替える（練習中に勝手にリロードしない）
+      registerType: 'prompt',
 
       // public 内アセットをプリキャッシュ対象に含める
       includeAssets: ['pwa-icon.svg'],
 
       workbox: {
-        // 新しい SW が検知されたら即座にアクティブ化（キャッシュ待ちなし）
-        skipWaiting: true,
-        clientsClaim: true,
-
         // ビルド成果物（JS/CSS/HTML/画像/音声）をプリキャッシュ
         globPatterns: ['**/*.{js,css,html,svg,ico,png,webp,wav,ogg,mp3}'],
 

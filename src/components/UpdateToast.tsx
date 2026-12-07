@@ -11,7 +11,7 @@ export function UpdateToast() {
 
   return (
     <div className={styles.toast} role="status" aria-live="polite">
-      <span className={styles.text}>🎉 最新版に更新されました</span>
+      <span className={styles.text}>新しい版があります</span>
       <button
         className={styles.reloadBtn}
         onClick={() => updateServiceWorker(true)}

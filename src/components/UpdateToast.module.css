@@ -3,7 +3,8 @@
   top: 0;
   left: 0;
   right: 0;
-  z-index: 300;
+  /* めくり表示（1100）より上。下のナビには重ならない上端の帯 */
+  z-index: 1200;
   display: flex;
   align-items: center;
   gap: 0.5rem;

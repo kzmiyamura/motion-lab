@@ -26,6 +26,10 @@ export type SheetRow = {
   counts: string;
   /** 行の頭のカウント（routine.moves[].startCount。5 から始まる行は 5。無ければ 1） */
   startCount?: number;
+  /** 技の種類（routine.moves[].move。'basic' など）。解説の文字を出すかの判定に使う */
+  move?: string;
+  /** 人が映像で確かめた位相（grid.phaseSource / downbeatSource が manual）。カウントの「?」を出さない */
+  phaseConfirmed?: boolean;
   /** 行のカウント数（8 / 16…）。無ければ counts の文字から読む */
   beats?: number;
   name: string;
@@ -276,7 +280,7 @@ type ResultLike = {
   style?: { onBeat?: string } | null;
   routine?: {
     timing?: string; bpm?: number | null; bpmSource?: string;
-    grid?: { beatSec?: number; provisional?: boolean } | null;
+    grid?: { beatSec?: number; provisional?: boolean; phaseSource?: string; downbeatSource?: string } | null;
     moves?: unknown[];
   } | null;
   beatGrid?: { bpm?: number } | null;
@@ -297,7 +301,8 @@ export function parseChoreoSheet(resultJson: string | null): ChoreoSheetData | n
   const bpm = d.routine?.bpm ?? d.beatGrid?.bpm;
   const hasBpm = typeof bpm === 'number' && bpm > 0;
   // 位相を確定できず暫定の格子を使ったとき（無音で入れ替わりが少ない動画。grid.provisional）は、カウントに「?」を付ける
-  const provisional = d.routine?.grid?.provisional === true;
+  const phaseConfirmed = d.routine?.grid?.phaseSource === 'manual' || d.routine?.grid?.downbeatSource === 'manual';
+  const provisional = d.routine?.grid?.provisional === true && !phaseConfirmed;
   if (hasBpm) header.push(d.routine?.bpmSource === 'routine' || provisional ? `テンポ≈${Math.round(bpm)}（推定）` : `BPM ${Math.round(bpm)}`);
   if (d.leader?.side === 'right') header.push('男＝右スタート');
   else if (d.leader?.side === 'left') header.push('男＝左スタート');
@@ -341,6 +346,8 @@ export function parseChoreoSheet(resultJson: string | null): ChoreoSheetData | n
       counts: countsLabel(startCount, counts, provisional),
       startCount,
       beats: counts,
+      move: typeof m.move === 'string' ? m.move : undefined,
+      ...(phaseConfirmed ? { phaseConfirmed: true } : {}),
       name: dancerTurnName(m) ?? rawName.replace(/\s*[?？]$/, ''),
       startPos,
       steps: parseSteps(m.steps),

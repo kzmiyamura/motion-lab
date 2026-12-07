@@ -45,7 +45,8 @@ export function isHeadlineTime(t: number, winStart: number, beatSec: number): bo
 }
 
 /** 自信が低い行: row.uncertain、またはカウントが「1-8?」のように「?」付き（位相が暫定） */
-export function isUncertainRow(row: Pick<SheetRow, 'counts'> & { uncertain?: boolean }): boolean {
+export function isUncertainRow(row: Pick<SheetRow, 'counts'> & { uncertain?: boolean; phaseConfirmed?: boolean }): boolean {
+  if (row.phaseConfirmed) return false;   // 人が位相を確かめた動画は「?」を付けない
   return !!row.uncertain || /[?？]/.test(row.counts);
 }
 
@@ -61,6 +62,22 @@ export function leaderAction(steps: SheetRow['steps'], offsetSec: number, beatSe
   if (!steps.length) return '';
   const i = Math.min(steps.length - 1, Math.max(0, Math.floor(offsetSec / (4 * beatSec) + 1e-9)));
   return steps[i].leader.trim();
+}
+
+/** リーダーが当たり前に知っている文（「6で前へ」「2で右足を後ろへ」「ベーシック」だけ）。画面には出さない */
+const PLAIN_STEP = /^(?:[1-8]で(?:[左右]足を)?(?:前|後ろ)へ|ベーシック|その場|同じ向き)$/;
+
+export function isPlainStepText(text: string): boolean {
+  return PLAIN_STEP.test(text.trim());
+}
+
+/** 画面に出すリーダーの動作。ベーシックの行と、当たり前の足運びだけの文は空（枠も出さない） */
+export function shownAction(
+  row: Pick<SheetRow, 'steps'> & { move?: string }, offsetSec: number, beatSec: number,
+): string {
+  if (row.move === 'basic') return '';
+  const t = leaderAction(row.steps, offsetSec, beatSec);
+  return isPlainStepText(t) ? '' : t;
 }
 
 // ─── 小さな説明 ───
@@ -178,7 +195,7 @@ export function flipCaption(
   const inTurn = !!range && spanStart >= range[0] - 1e-6 && spanStart < range[1];
   return {
     headline: isHeadlineTime(spanStart, win.start, beatSec) ? row.name : '',
-    action: leaderAction(row.steps, off, beatSec),
+    action: shownAction(row, off, beatSec),
     count: frameCount(f),
     label: keyLabel(frameLabel(f, capIdx, row.startPos)),
     faint: isUncertainRow(row),
@@ -214,7 +231,7 @@ export function clipCaption(
     const inTurn = !!range && t >= range[0] && t < range[1];
     return {
       ...c, headline,
-      action: leaderAction(row.steps, t - win.start, tl.beatSec),
+      action: shownAction(row, t - win.start, tl.beatSec),
       spiral: inTurn ? spiralInfo(row, t - win.start, tl.beatSec) : null,
     };
   }
@@ -224,7 +241,7 @@ export function clipCaption(
   const inTurn = !!range && t >= range[0] && t < range[1];
   return {
     headline,
-    action: row ? leaderAction(row.steps, off, tl.beatSec) : '',
+    action: row ? shownAction(row, off, tl.beatSec) : '',
     count: String(n),
     label: '',
     faint,

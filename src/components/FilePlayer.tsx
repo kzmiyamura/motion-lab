@@ -84,6 +84,17 @@ function fmtEta(sec: number): string {
   return `残り約${(sec / 3600).toFixed(1)}時間`;
 }
 
+/**
+ * HLS を hls.js で再生するか（true）、ブラウザ内蔵の HLS に任せるか（false）。
+ * hls.js が動くなら hls.js を優先する。iOS 17.1 以降の Safari は ManagedMediaSource で hls.js が動き、
+ * セグメントの届いた割合（frag.stats）が取れるので「読み込み中 N%・あと約N秒」を出せる。
+ * （MMS の AirPlay 対策 disableRemotePlayback は hls.js が自分で設定する）
+ * 動かない古い iOS だけ内蔵 HLS を使う。
+ */
+function shouldUseHlsJs(): boolean {
+  return Hls.isSupported();
+}
+
 export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSourceConsumed }: Props) {
   const navigate = useNavigate();
   const [subTab, setSubTab] = useState<'local' | 'drive'>('local');
@@ -465,15 +476,13 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingHlsSource]);
 
-  // HLSソースの場合、hls.js（Safariはネイティブ再生）を video 要素にアタッチ
+  // HLSソースの場合、hls.js（動かない古い iOS だけ内蔵 HLS）を video 要素にアタッチ
   const hlsRef = useRef<Hls | null>(null);
   useEffect(() => {
     const video = mediaRef.current;
     if (!video || !source?.isHls) return;
 
-    if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = source.url;
-    } else if (Hls.isSupported()) {
+    if (shouldUseHlsJs()) {
       const hls = new Hls();
       hlsRef.current = hls;
       // 致命的エラー（裏に回って通信を切られた等）は自力で戻す。戻せないものは次の ▶ で読み直す
@@ -485,6 +494,8 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
       });
       hls.loadSource(source.url);
       hls.attachMedia(video);
+    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = source.url;
     }
 
     return () => {
@@ -498,7 +509,7 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
 
   /**
    * error 状態の動画を、最後に正常だった位置から読み直して再生する（▶ を押した操作の中で呼ぶ）。
-   * 通常ファイルと iOS のネイティブ HLS は src を付け直し、hls.js は作り直す。
+   * 通常ファイルと内蔵 HLS（古い iOS）は src を付け直し、hls.js は作り直す。
    */
   const reloadMedia = () => {
     const el = mediaRef.current;
@@ -507,13 +518,13 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
     brokenRef.current = false;
     // 位置はメタデータが読めてから入れる（Safari は読み込み前の currentTime 代入を無視して 0 に戻すことがある）
     el.addEventListener('loadedmetadata', () => { el.currentTime = at; }, { once: true });
-    if (source.isHls && !el.canPlayType('application/vnd.apple.mpegurl')) {
+    if (source.isHls && shouldUseHlsJs()) {
       // hls.js: effect で作り直される（attachMedia 後に play()。Chrome 系は直前の ▶ の操作が有効）
       el.addEventListener('loadedmetadata', () => { el.play().catch(() => {}); }, { once: true });
       setHlsReloadKey(k => k + 1);
       return;
     }
-    // 通常ファイル・iOS ネイティブ HLS: play() は ▶ の操作の中で同期的に呼ぶ（iOS の自動再生制限）
+    // 通常ファイル・内蔵 HLS: play() は ▶ の操作の中で同期的に呼ぶ（iOS の自動再生制限）
     el.src = source.url;
     el.load();
     el.play().catch(() => setIsPlaying(false));

@@ -16,12 +16,12 @@ const POLL_MS = 250;
 
 /**
  * 動画を開いてから再生が始まるまで、および再生中にバッファが切れて待つ間の読み込み進捗を返す（出さないときは null）。
- * - hls.js（PC・Android）: 読み込み中のセグメントの届いた割合（frag.stats.loaded / total）も進みに足す。
+ * - hls.js（PC・Android・iOS 17.1 以降の Safari）: 読み込み中のセグメントの届いた割合（frag.stats.loaded / total）も進みに足す。
  *   セグメントは丸ごと届くまで再生に使えないので、分母は「3 秒先読み」と「そのセグメントの長さ」の大きい方。
- * - iPhone の Safari（内蔵 HLS）: hls.js を通らないので video.buffered だけで見る。
+ * - 内蔵 HLS（hls.js が動かない古い iOS）: hls.js を通らないので video.buffered だけで見る。
  *   iOS は再生を押すまで中身を読まない（preload=metadata）ため、読み込みが止まっている間（networkState が LOADING でない）
  *   に出すと 0% のまま止まって見える。なので内蔵 HLS では「再生中（paused でない）」か「読み込み中（LOADING）」のときだけ出す。
- *   Chrome も新しい版は内蔵 HLS を持つ（canPlayType が真）ので、こちらの経路になる。
+ *   hls.js が動く環境では内蔵 HLS があっても hls.js を使う（FilePlayer の shouldUseHlsJs）ので、この経路は古い iOS だけ。
  *   内蔵 HLS はセグメントの途中経過が取れないため、% は先読みが増えたときに動く（セグメント単位でジャンプする）。
  */
 export function useLoadProgress(

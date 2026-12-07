@@ -61,6 +61,8 @@ export function rowToMove(row: Json, ref?: Json | null): Json {
     name: String(row.name ?? ''),
     start,
     counts: ref && typeof ref.counts === 'number' ? ref.counts : 8,
+    // 行の頭のカウント（5 から始まる行は 5）も引き継ぐ
+    ...(ref && typeof ref.startCount === 'number' ? { startCount: ref.startCount } : {}),
     // turn は女性（または両方）の回り。男性の回りは leaderTurn（turn に入れると 1 行 1 つの女性ターンの欄を潰す）
     turn: (row.turn as Json | null)?.by === 'leader' ? null : turnOf(row.turn),
     leaderTurn: leaderTurnOf(row),

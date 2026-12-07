@@ -139,14 +139,15 @@ export type MoveWindow = { start: number; end: number };
 export type FrameSpan = { start: number; end: number };
 
 /** 技の 8 カウントの数（"1-8" → 8、"1-16" → 16） */
-export function rowCounts(row: Pick<SheetRow, 'counts'>): number {
+export function rowCounts(row: Pick<SheetRow, 'counts'> & { beats?: number }): number {
+  if (typeof row.beats === 'number' && row.beats > 0) return row.beats;
   const m = /(\d+)\s*[?？]?\s*$/.exec(row.counts);   // 位相が暫定のときは "1-8?"
   const n = m ? Number(m[1]) : 8;
   return n > 0 ? n : 8;
 }
 
 /** 技の区間（メディア時刻）。時刻の無い行は 0 からカウント数 × 拍 */
-export function moveWindow(row: Pick<SheetRow, 'start' | 'end' | 'counts'>, beatSec: number | null): MoveWindow {
+export function moveWindow(row: Pick<SheetRow, 'start' | 'end' | 'counts'> & { beats?: number }, beatSec: number | null): MoveWindow {
   const beat = beatSec && beatSec > 0 ? beatSec : FALLBACK_BEAT_SEC;
   const start = row.start ?? 0;
   const end = row.end !== null && row.end > start ? row.end : start + rowCounts(row) * beat;
@@ -156,11 +157,11 @@ export function moveWindow(row: Pick<SheetRow, 'start' | 'end' | 'counts'>, beat
 /**
  * 各コマが出ている区間（メディア時刻）。コマは区間の頭から終わりまで隙間なく並ぶ:
  * - 時刻（t）があれば: そのコマの時刻から次のコマの時刻まで（最初のコマは区間の頭から・最後は終わりまで）
- * - 時刻が無くカウントがあれば: カウント c のコマは (c − 1) 拍目から
+ * - 時刻が無くカウントがあれば: カウント c のコマは (c − 行の頭のカウント) 拍目から
  * - どちらも無ければ（v1 の帯を分けたコマ）: 区間を等分
  * どの場合も、カウントの持ち分（拍）× 1 拍の長さ = 出ている時間。速度は時計の側で掛ける
  */
-export function frameSpans(frames: FlipFrame[], win: MoveWindow, beatSec: number | null): FrameSpan[] {
+export function frameSpans(frames: FlipFrame[], win: MoveWindow, beatSec: number | null, startCount = 1): FrameSpan[] {
   const n = frames.length;
   if (n === 0) return [];
   const len = Math.max(win.end - win.start, 1e-3);
@@ -169,7 +170,7 @@ export function frameSpans(frames: FlipFrame[], win: MoveWindow, beatSec: number
   if (frames.every(f => f.t !== null)) {
     starts = frames.map(f => f.t as number);
   } else if (frames.every(f => typeof f.count === 'number')) {
-    starts = frames.map(f => win.start + ((f.count as number) - 1) * beat);
+    starts = frames.map(f => win.start + ((((f.count as number) - startCount) % 8 + 8) % 8) * beat);
   } else {
     starts = frames.map((_, i) => win.start + (len * i) / n);
   }

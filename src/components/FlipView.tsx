@@ -122,7 +122,7 @@ function Flipbook({ row, source, beatSec, speed, onSpeed, clicks, onClicks, time
     return source.frames;
   }, [source, strip.frames]);
   const win: MoveWindow = useMemo(() => moveWindow(row, beatSec), [row, beatSec]);
-  const spans = useMemo(() => frameSpans(frames, win, beatSec), [frames, win, beatSec]);
+  const spans = useMemo(() => frameSpans(frames, win, beatSec, row.startCount ?? 1), [frames, win, beatSec, row.startCount]);
   const [idx, setIdx] = useState(0);
 
   const [clock] = useState(() => new VirtualClock(nowSec));

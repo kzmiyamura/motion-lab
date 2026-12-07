@@ -19,7 +19,11 @@ export type Speed = (typeof SPEEDS)[number];
 export type Timing = 'on1' | 'on2';
 
 /** 練習に使う技 1 つ分（時刻のある行だけ） */
-export type Seg = { index: number; no: number; name: string; start: number; end: number };
+export type Seg = {
+  index: number; no: number; name: string; start: number; end: number;
+  /** 技の頭のカウント（5 から始まる行は 5。無ければ 1） */
+  startCount?: number;
+};
 
 export type Timeline = {
   beatSec: number;
@@ -84,22 +88,22 @@ export function buildTimeline(
     .map(r => {
       const start = r.start as number;
       const end = r.end !== null && r.end > start ? r.end : start + 8 * beat;
-      return { index: r.index, no: r.no, name: r.name, start, end };
+      return { index: r.index, no: r.no, name: r.name, start, end, ...(r.startCount && r.startCount !== 1 ? { startCount: r.startCount } : {}) };
     })
     .sort((a, b) => a.start - b.start);
   if (!segs.length) return null;
   return { beatSec: beat, phaseSec: opts.phaseSec ?? segs[0].start, timing: opts.timing ?? 'on2', segs };
 }
 
-/** t 秒のカウントを数える基準（技の頭）。t 以前で最後に始まった技、無ければ最初の技 */
-function anchorAt(tl: Timeline, t: number): number {
-  if (!tl.segs.length) return tl.phaseSec;
-  let a = tl.segs[0].start;
+/** t 秒のカウントを数える基準（技の頭と、その頭のカウント）。t 以前で最後に始まった技、無ければ最初の技 */
+function anchorAt(tl: Timeline, t: number): { t: number; sc: number } {
+  if (!tl.segs.length) return { t: tl.phaseSec, sc: 1 };
+  let a = tl.segs[0];
   for (const s of tl.segs) {
-    if (s.start <= t + EPS) a = s.start;
+    if (s.start <= t + EPS) a = s;
     else break;
   }
-  return a;
+  return { t: a.start, sc: a.startCount ?? 1 };
 }
 
 function wrap8(k: number): number {
@@ -109,7 +113,7 @@ function wrap8(k: number): number {
 /** メディア時刻 t が何カウント目か（1〜8）。速度には依らない */
 export function countAtTime(tl: Timeline, t: number): number {
   const a = anchorAt(tl, t);
-  return wrap8(Math.floor((t - a) / tl.beatSec + EPS));
+  return wrap8(Math.floor((t - a.t) / tl.beatSec + EPS) + a.sc - 1);
 }
 
 export type Beat = { t: number; count: number };
@@ -124,6 +128,7 @@ export function beatsInRange(tl: Timeline, from: number, to: number): Beat[] {
   if (!(to > from)) return out;
   const b = tl.beatSec;
   const anchors = tl.segs.length ? tl.segs.map(s => s.start) : [tl.phaseSec];
+  const scs = tl.segs.length ? tl.segs.map(s => (s.startCount ?? 1) - 1) : [0];
   // 最初の技の前
   const first = anchors[0];
   if (from < first) {
@@ -131,7 +136,7 @@ export function beatsInRange(tl: Timeline, from: number, to: number): Beat[] {
     for (let k = kLo; k < 0; k++) {
       const t = first + k * b;
       if (t >= to) break;
-      if (t >= from - EPS) out.push({ t, count: wrap8(k) });
+      if (t >= from - EPS) out.push({ t, count: wrap8(k + scs[0]) });
     }
   }
   for (let i = 0; i < anchors.length; i++) {
@@ -143,7 +148,7 @@ export function beatsInRange(tl: Timeline, from: number, to: number): Beat[] {
     for (let k = Math.max(0, Math.ceil((lo - a) / b - EPS)); ; k++) {
       const t = a + k * b;
       if (t >= hi) break;
-      out.push({ t, count: wrap8(k) });
+      out.push({ t, count: wrap8(k + scs[i]) });
     }
   }
   return out;

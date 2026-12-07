@@ -22,7 +22,12 @@ export type SheetRow = {
   /** 技の終わり（次の技の頭。無ければ counts × 拍） */
   end: number | null;
   time: string;
+  /** 表示用のカウント範囲。1 始まりの行は「1-8」、5 から始まる行は「5-4」（5-6-7-8-1-2-3-4） */
   counts: string;
+  /** 行の頭のカウント（routine.moves[].startCount。5 から始まる行は 5。無ければ 1） */
+  startCount?: number;
+  /** 行のカウント数（8 / 16…）。無ければ counts の文字から読む */
+  beats?: number;
   name: string;
   /** 技の頭の立ち位置（動画の画面の左右そのまま）: 「男右・女左」。分からなければ null */
   startPos: string | null;
@@ -40,6 +45,14 @@ export type SheetRow = {
   /** 上から見た図（2人の立ち位置・女性の通り道・回る向き）。何も起きない技は null */
   diagram: MoveDiagramData | null;
 };
+
+/** カウント範囲の文字。start=1 は「1-8」、start=5 の 8 カウントは「5-4」、16 カウントは「5-4（16）」 */
+export function countsLabel(startCount: number, counts: number, provisional = false): string {
+  const q = provisional ? '?' : '';
+  if (startCount === 1) return `1-${counts}${q}`;
+  const last = ((startCount - 1 + counts - 1) % 8) + 1;
+  return counts > 8 ? `${startCount}-${last}（${counts}）${q}` : `${startCount}-${last}${q}`;
+}
 
 export type ChoreoSheetData = {
   /** 見出し行の要素（On1 / BPM 96 / 男＝右スタート） */
@@ -311,6 +324,8 @@ export function parseChoreoSheet(resultJson: string | null): ChoreoSheetData | n
       || MOVE_LABEL[m.move as RoutineMoveId] || String(m.move ?? '技');
     const counts = typeof m.counts === 'number' && m.counts > 0 ? m.counts : 8;
     const start = typeof m.start === 'number' ? m.start : null;
+    const rawSc = (m as { startCount?: unknown }).startCount;
+    const startCount = typeof rawSc === 'number' && rawSc >= 1 && rawSc <= 8 ? Math.round(rawSc) : 1;
     const next = moves.slice(index + 1).find(x => typeof (x as RoutineMove)?.start === 'number') as RoutineMove | undefined;
     let end: number | null = null;
     if (start !== null) {
@@ -323,7 +338,9 @@ export function parseChoreoSheet(resultJson: string | null): ChoreoSheetData | n
       start,
       end,
       time: start === null ? '' : fmtClock(start),
-      counts: provisional ? `1-${counts}?` : `1-${counts}`,
+      counts: countsLabel(startCount, counts, provisional),
+      startCount,
+      beats: counts,
       name: dancerTurnName(m) ?? rawName.replace(/\s*[?？]$/, ''),
       startPos,
       steps: parseSteps(m.steps),

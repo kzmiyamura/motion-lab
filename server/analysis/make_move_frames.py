@@ -263,13 +263,19 @@ def fill_label(mv, count):
     return (BASIC_FILL_LABEL if mv.get("move") in BASIC_MOVES else FILL_LABEL).get(count, "")
 
 
-def count_of(t, t0, beat, counts):
-    """技の頭（カウント1）からの t の拍（1〜counts、最寄りの拍）"""
+def start_count_of(mv):
+    """行の頭のカウント（routine.moves[].startCount。5 から始まる行は 5。無ければ 1 = 従来の 1-8）"""
+    sc = mv.get("startCount") if isinstance(mv, dict) else None
+    return int(sc) if isinstance(sc, (int, float)) and 1 <= sc <= 8 else 1
+
+
+def count_of(t, t0, beat, counts, start_count=1):
+    """技の頭（start_count。既定はカウント 1）からの t の拍（1〜8、最寄りの拍）"""
     if not beat:
         return None
     k = int(math.floor((t - t0) / beat + 0.5))
     k = min(max(k, 0), max(1, int(counts or 8)) - 1)
-    return k % 8 + 1
+    return (k + start_count - 1) % 8 + 1
 
 
 def key_moments(mv, t0, t1, series, crosses, events):
@@ -353,7 +359,7 @@ def labeled_frames(mv, t0, t1, beat, series, crosses, events):
     picks = pick_frames(key_moments(mv, t0, t1, series, crosses, events), t0, t1, frame_count(counts))
     out = []
     for t, label in picks:
-        c = count_of(t, t0, beat, counts)
+        c = count_of(t, t0, beat, counts, start_count_of(mv))
         if label is None:
             label = fill_label(mv, c)
         out.append((t, c, label))
@@ -372,7 +378,7 @@ FLIP_MAX_FRAMES = 80          # 長い技（16 カウント超）でも作りす
 AND_LABEL = "&"
 
 
-def flip_times(t0, t1, beat, counts, keys):
+def flip_times(t0, t1, beat, counts, keys, start_count=1):
     """めくり用のコマの時刻 [(t, count, label, is_key, half)]（時刻順）。
     - 拍のコマ: 技の頭から 1/4 拍ごと（区間の終わりの少し手前まで）。拍の上は On2 の拍の言葉（無ければ空）、
       1/2（&）は half=True・count は直前の拍・label は「&」、
@@ -392,9 +398,9 @@ def flip_times(t0, t1, beat, counts, keys):
             if any(abs(t - kt) < gap for kt, *_ in keys):
                 continue
             # 直前の拍（count_of は最寄りの拍なので、拍の頭の時刻で数える）
-            cnt = count_of(t0 + (k // 4) * beat, t0, beat, counts)
+            cnt = count_of(t0 + (k // 4) * beat, t0, beat, counts, start_count)
             if k % 4 == 0:
-                out.append((t, count_of(t, t0, beat, counts), "", False, False))
+                out.append((t, count_of(t, t0, beat, counts, start_count), "", False, False))
             elif k % 4 == 2:
                 out.append((t, cnt, AND_LABEL, False, True))
             else:
@@ -440,7 +446,7 @@ def render_flip_tile(frame, crop):
 def make_flip(cap, mv, t0, t1, beat, keys, frames, pids, global_box, out_dir, url_prefix, stem):
     """1つの技のめくり用コマを書き出し、index.json の flip[] を返す"""
     shots = []
-    for t, count, label, is_key, half in flip_times(t0, t1, beat, mv.get("counts") or 8, keys):
+    for t, count, label, is_key, half in flip_times(t0, t1, beat, mv.get("counts") or 8, keys, start_count_of(mv)):
         frame = grab(cap, t)
         if frame is None:
             continue

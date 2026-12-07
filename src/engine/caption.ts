@@ -76,6 +76,16 @@ function keyLabel(label: string): string {
 
 // ─── ターンの渦巻き ───
 
+/** 行の頭から数えて、カウント c が何拍目か（0 始まり）。頭がカウント 1 なら c - 1、5 から始まる行ならカウント 2 は 5 拍目 */
+export function beatOfCount(startCount: number, c: number): number {
+  return (((c - startCount) % 8) + 8) % 8;
+}
+
+/** 前半・後半の境（女の位置が変わる前後）の頭からの拍数。1 から始まる行は 4 拍、5 から始まる行は通過の後（カウント 3）の 6 拍 */
+function sideSplitBeats(startCount: number): number {
+  return startCount === 1 ? 4 : beatOfCount(startCount, 3);
+}
+
 /** ターン中のコマの印（サーバーの flip[].label） */
 const TURN_LABEL = /回り始め|回り中|回転中|向き直り/;
 
@@ -86,11 +96,12 @@ const HAND_OF_HOLD = { LR: '左', RR: '右', RL: '右', LL: '左' } as const;
  * 無ければ技の 2〜5 拍目。ターンの無い行は null
  */
 export function turnRange(
-  row: Pick<SheetRow, 'diagram'>, frames: FlipFrame[] | null, spans: FrameSpan[] | null, win: MoveWindow, beatSec: number,
+  row: Pick<SheetRow, 'diagram'> & { startCount?: number }, frames: FlipFrame[] | null, spans: FrameSpan[] | null, win: MoveWindow, beatSec: number,
 ): [number, number] | null {
   if (!row.diagram?.turn) return null;
-  let s = win.start + beatSec;
-  let e = win.start + 5 * beatSec;
+  const b2 = beatOfCount(row.startCount ?? 1, 2);   // カウント 2 = ターンの始まり（1 始まりの行は 1 拍目、5 始まりは 5 拍目）
+  let s = win.start + b2 * beatSec;
+  let e = s + 4 * beatSec;
   if (frames && spans) {
     const i = frames.findIndex(f => TURN_LABEL.test(f.label ?? ''));
     if (i >= 0 && spans[i]) { s = spans[i].start; e = s + 3.5 * beatSec; }
@@ -101,13 +112,13 @@ export function turnRange(
 const DIR_WORD = { left: '左回り', right: '右回り' } as const;
 
 /** 渦巻きの説明。手は男の手が先（LR = 男左×女右）。つなぎ方が分からなければ手は書かない */
-export function spiralInfo(row: Pick<SheetRow, 'diagram'>, offsetSec: number, beatSec: number): SpiralInfo | null {
+export function spiralInfo(row: Pick<SheetRow, 'diagram'> & { startCount?: number }, offsetSec: number, beatSec: number): SpiralInfo | null {
   const dg = row.diagram;
   const turn = dg?.turn;
   if (!dg || !turn || !turn.direction) return null;
   const rot = turn.rotations ? ` ×${fmtRotations(turn.rotations)}` : '';
   const dir = DIR_WORD[turn.direction];
-  const first = offsetSec < 4 * beatSec;
+  const first = offsetSec < sideSplitBeats(row.startCount ?? 1) * beatSec;
   const fSide = (first ? dg.followerStart : dg.followerEnd) ?? dg.followerStart ?? dg.followerEnd;
   const opposite = (s: 'left' | 'right') => (s === 'left' ? 'right' : 'left');
   let label: string;
@@ -194,8 +205,8 @@ export function clipCaption(
   const headline = isHeadlineTime(t, seg.start, tl.beatSec) ? (row?.name ?? seg.name) : '';
   const src = flips?.get(seg.index);
   if (src && src.kind === 'flip' && src.frames.length > 0 && row) {
-    const win = moveWindow({ start: seg.start, end: seg.end, counts: row.counts }, tl.beatSec);
-    const spans = frameSpans(src.frames, win, tl.beatSec);
+    const win = moveWindow({ start: seg.start, end: seg.end, counts: row.counts, beats: row.beats }, tl.beatSec);
+    const spans = frameSpans(src.frames, win, tl.beatSec, row.startCount ?? 1);
     const i = frameAt(spans, t);
     const c = flipCaption(src.frames, spans, i, row, win, tl.beatSec);
     // 動作と渦巻きは「いまの時刻」で判定（コマの頭ではなく）
@@ -209,7 +220,7 @@ export function clipCaption(
   }
   const n = countAtTime(tl, t);
   const off = t - seg.start;
-  const range = row ? turnRange(row, null, null, { start: seg.start, end: seg.end }, tl.beatSec) : null;
+  const range = row ? turnRange(row, null, null, { start: seg.start, end: seg.end }, tl.beatSec) : null;   // 印が無いとき: カウント 2 から 4 拍
   const inTurn = !!range && t >= range[0] && t < range[1];
   return {
     headline,

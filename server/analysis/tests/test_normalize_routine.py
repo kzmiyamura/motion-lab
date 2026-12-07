@@ -271,6 +271,41 @@ class SwapGridTest(unittest.TestCase):
         # 位相補正（README 40）で On2 の期待（通過 1.5 拍 + CV の遅れ 0.4 秒）の位置まで行の頭を SWAP_BEAT − 2.73 ≈ 1.5 拍遅らせる
         self.assertAlmostEqual((starts[5] - 0.3) / 2.6 % 1 * 8 % 8, SWAP_BEAT - 1.5 - 0.4 / 0.325, delta=0.8)
 
+    def test_silent_manual_phase_puts_row_starts_on_manual_grid(self):
+        # 無音: 人が置いたカウント 1（summary.manualPhase）に行の頭が来る。周期は入れ替わりの当てはめのまま
+        n = 30
+        sw = swaps_on_grid(2.6, 0.3, n, jitter=self.JIT)
+        manual = 0.9
+
+        def run(summary):
+            moves = [mv(round(k * 2.6 + 0.3, 2), "cbl") for k in range(n)]
+            res = {"routine": {"moves": moves}}
+            normalize(res, summary, duration=n * 2.6)
+            return res["routine"]
+
+        auto = run({"beatGrid": None, "events": cbl_events(sw)})
+        r = run({"beatGrid": None, "events": cbl_events(sw), "manualPhase": {"sec": manual, "source": "manual"}})
+        g = r["grid"]
+        self.assertEqual(g["source"], "swaps")
+        self.assertEqual(g["phaseSource"], "manual")
+        self.assertNotIn("phaseSource", auto["grid"])
+        self.assertAlmostEqual(g["unitSec"], auto["grid"]["unitSec"], delta=1e-6)
+        self.assertAlmostEqual(((manual - g["phaseSec"]) / g["unitSec"] + 0.5) % 1 - 0.5, 0, delta=0.01)
+        period = g["unitSec"]
+        for m in r["moves"][1:12]:
+            k = round((m["start"] - manual) / period)
+            self.assertAlmostEqual(m["start"], manual + k * period, delta=0.03 + 0.02 * abs(k))
+        self.assertFalse(r.get("phaseLocal"))
+        self.assertNotIn("turnHeadPulls", r)
+
+    def test_silent_manual_phase_without_swaps_uses_modulo_period(self):
+        moves = [mv(round(k * 2.4, 2), "basic") for k in range(12)]
+        res = {"routine": {"moves": moves}}
+        normalize(res, {"beatGrid": None, "manualPhase": {"sec": 3.0, "source": "manual"}}, duration=30)
+        g = res["routine"]["grid"]
+        self.assertEqual(g["phaseSource"], "manual")
+        self.assertAlmostEqual(((3.0 - g["phaseSec"]) / g["unitSec"] + 0.5) % 1 - 0.5, 0, delta=0.01)
+
     def test_off_by_one_cbl_rows_are_shifted_onto_swaps(self):
         # 入れ替わりは 2・5・8・… 番目の 8 カウント。Claude の CBL の行はその 1 つ前（1・4・7・…）に書かれている
         n = 30

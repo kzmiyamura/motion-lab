@@ -1800,6 +1800,9 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
     if duration is None or not _num(duration):
         duration = None
     swap_fit = None
+    mp = (summary or {}).get("manualPhase")
+    manual_sec = float(mp["sec"]) if isinstance(mp, dict) and _num(mp.get("sec")) else None   # 無音の動画に人が置いたカウント 1
+    manual_phase_used = False
     provisional = False   # 位相を確定できず暫定の格子を使ったか（無音で入れ替わりの門に落ちたとき）
     sb = swap_beat if _num(swap_beat) else swap_beat_for(summary)
     downbeat = downbeat_from_beats(summary) if beats else None
@@ -1830,9 +1833,18 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
             period = swap_fit["period"]
             phase = (swap_fit["head0"] * period) % period
             tempo_src = "swaps"
+            if manual_sec is not None:
+                # 周期・ドリフトは当てはめのまま、8 カウントの頭の 1 つが manual_sec に来るように位相だけ置き換える
+                head0 = grid_cycles(manual_sec, period, swap_fit["drift"], swap_fit["span"]) % 1
+                swap_fit = dict(swap_fit, head0=head0)
+                phase = (head0 * period) % period
+                manual_phase_used = True
         else:
             period, phase = fit_grid(starts, guess)
             tempo_src = "routine"
+            if manual_sec is not None:
+                phase = manual_sec % period
+                manual_phase_used = True
         beat = period / 8
     if duration is None:
         duration = moves[-1]["start"] + period
@@ -1987,7 +1999,7 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
     phase_fix = 0.0
     phase_ran = False
     old_starts = [m["start"] for m in out]
-    if not (downbeat and downbeat.get("source") in TRUSTED_DOWNBEAT_SOURCES):
+    if not (downbeat and downbeat.get("source") in TRUSTED_DOWNBEAT_SOURCES) and not manual_phase_used:
         old = [m["start"] for m in out]
         phase_ran = True
         sw_t = swap_times(summary)
@@ -2006,7 +2018,7 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
                     mv["start"] = round(s, 2)
                 routine["phaseLocal"] = [round(x, 2) for x in local]
 
-    pulled = pull_turn_heads(out, summary, beat)
+    pulled = [] if manual_phase_used else pull_turn_heads(out, summary, beat)
     if pulled:
         routine["turnHeadPulls"] = len(pulled)
 
@@ -2031,8 +2043,10 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
         "unitSec": round(period, 3), "beatSec": round(beat, 4), "phaseSec": round(phase % period, 3),
         "source": tempo_src,
     }
-    if provisional:
+    if provisional and not manual_phase_used:
         routine["grid"]["provisional"] = True
+    if manual_phase_used:
+        routine["grid"]["phaseSource"] = "manual"
     if downbeat:
         routine["grid"]["phaseSource"] = "downbeat"
         routine["grid"]["downbeatSource"] = downbeat.get("source")

@@ -47,7 +47,8 @@ Claude の routine は技イベントの時刻（CBL・ターンの瞬間）か�
 
 元の行は routine.rawMoves に残す（何度実行しても rawMoves から作り直すので結果は同じ）。
 
-Usage: python normalize_routine.py <result.json> <measurements.json> [--default-onbeat=on2] [--tracks=<tracks.json>]
+Usage: python normalize_routine.py <result.json> <measurements.json> [--default-onbeat=on2] [--tracks=<tracks.json>] [--row-start=5|1]
+（行の頭は既定でカウント 5。--row-start=1 で従来の 1-8）
   result.json をその場で書き換える。routine.moves が無ければ何もしない。
   --tracks を省くと measurements.json の隣の measurements.tracks.json を読む（無ければ 7・8 は省く）
 """
@@ -923,6 +924,24 @@ def turn_name(mv):
 
 # ---------------------------------------------------------------- カウントごとの動き
 
+def swap_steps(steps):
+    """1-2-3 / 5-6-7 の 2 行の steps を、5 から数える行（5-6-7 が前半・1-2-3 が後半）の並びにする。
+    前半に来る 5-6-7 の文は、その技へ入る動き（向き直り・前へ）として読める。2 行でなければそのまま"""
+    if not (isinstance(steps, list) and len(steps) == 2):
+        return steps
+    a, b = steps
+    if a.get("count") == "1-2-3" and b.get("count") == "5-6-7":
+        return [b, a]
+    return steps
+
+
+def template_steps_from5(mv, timing):
+    """行が 5 から始まるとき（5-6-7-8-1-2-3-4）の steps。前半 = 5-6-7（その技の準備・入り）、後半 = 1-2-3（技の本体）"""
+    if timing != "on1":
+        return template_steps_on2(mv, from5=True)
+    return swap_steps(template_steps(mv, timing))
+
+
 def template_steps(mv, timing):
     """技の種類から決まる、男女のカウントごとの動き。On1 以外（on2・unclear・無し）は On2 の言い方"""
     if timing != "on1":
@@ -971,7 +990,7 @@ def template_steps(mv, timing):
     return [{"count": c, "leader": l, "follower": f} for c, l, f in rows]
 
 
-def template_steps_on2(mv):
+def template_steps_on2(mv, from5=False):
     """On2（Eddie Torres 式。踏むのは 1-2-3 / 5-6-7、ブレイクは 2 と 6）の言い方。
     docs/salsa-knowledge/on2-timing-and-terms.md §2.2・§4・§8 に合わせる:
     - ベーシック: 男は 2 で右足を後ろ・6 で左足を前、女はその逆（2 で左足を前・6 で右足を後ろ）
@@ -993,19 +1012,26 @@ def template_steps_on2(mv):
     ps = SIDE_WORD.get(mv.get("passSide"))
     via = f"男の{ps}側を通り" if ps else "男の横を通り"
     a, b = "1-2-3", "5-6-7"
+    over = None   # from5 のとき、入れ替えるだけでは足りない行の書き直し [(前半 5-6-7), (後半 1-2-3)]
     if move == "basic":
         rows = [(a, "2で右足を後ろへ", "2で左足を前へ"), (b, "6で左足を前へ", "6で右足を後ろへ")]
     elif move == "cbl":
         rows = [(a, f"7-1で左へ開き{hand}で送る", f"2で{via}3で½回る"),
                 (b, "5で向き直り6で前へ", "5で着地し6で後ろへ")]
+        over = [(b, "5で向き直り6で前へ・7で左へ開き始める", "5で着地し6で後ろへ"),
+                (a, f"1で開き切り{hand}で送る", f"2で{via}3で½回る")]
     elif move in ("cbl_inside_turn", "cbl_outside_turn"):
         d = "left" if move == "cbl_inside_turn" else "right"
         lead = f"{hand}を頭上へ上げ内へ回す" if d == "left" else f"{hand}を外へ振り出し頭上で回す"
         rows = [(a, f"7-1で左へ開き{lead}", f"2で{via}{turn_text(turn, d, kind)}"),
                 (b, "5で向き直り6で前へ", "3-(4)-5で回り切り5で着地・6で後ろへ")]
+        over = [(b, "5で向き直り6で前へ・7で左へ開き始める", "5で着地し6で後ろへ"),
+                (a, f"1で開き切り{lead}", f"2で{via}{turn_text(turn, d, kind)}（3-(4)-5で回り切り5で着地）")]
     elif move == "reverse_cbl":
         rows = [(a, f"7-1で右へ開き{hand}で送る", f"2で{via}" + (f"{ftxt}" if ftxt else "3で½回る")),
                 (b, "5で向き直り6で前へ", "5で着地し6で後ろへ")]
+        over = [(b, "5で向き直り6で前へ・7で右へ開き始める", "5で着地し6で後ろへ"),
+                (a, f"1で開き切り{hand}で送る", f"2で{via}" + (f"{ftxt}" if ftxt else "3で½回る"))]
     elif move in IN_PLACE_TURNS:
         d = (turn or {}).get("direction")
         if d not in DIR_SHORT:
@@ -1015,6 +1041,8 @@ def template_steps_on2(mv):
             # スポットの右回り: プレップは前の 8 カウントの 5-6-7（手が 6 で下・7 で上・1 で頂点）、1 から回る
             rows = [(a, f"{hand}を頭上で回す（前の5-6-7で準備）", f"1から{txt}・3で正対"),
                     (b, "6で前へ", "6で後ろへ")]
+            over = [(b, f"6で{hand}を下げ7で上げる（準備）", "6で後ろへ"),
+                    (a, f"1で{hand}が頂点・頭上で回す", f"1から{txt}・3で正対")]
         else:
             rows = [(a, f"2で下がり{hand}を上げ内へ回す", f"2から{txt}"),
                     (b, "6で前へ", "5で着地し6で後ろへ")]
@@ -1042,6 +1070,8 @@ def template_steps_on2(mv):
             rows = [(a, f"{hand}でリード", f"2から{ftxt}")]
         else:
             rows = [(b, f"5-6-7で自分で{turn_text(turn)}", "その場")]
+    if from5 and len(rows) == 2:
+        rows = over or [rows[1], rows[0]]
     return [{"count": c, "leader": l, "follower": f} for c, l, f in rows]
 
 
@@ -2066,6 +2096,46 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
     return result
 
 
+ROW_START_COUNT = 5   # 行（技）の頭のカウント。5 なら 5-6-7-8-1-2-3-4（男が 5-6 で踏み込む準備から 4 まで）。1 なら従来（1-8）
+
+
+def reanchor_rows(result, start_count=ROW_START_COUNT):
+    """行の頭を、カウント 1 の 4 拍前（カウント 5）へ動かす。カウント 1 の時刻（grid.phaseSec の格子）は変えない。
+    行の中身（技の種類・通過・ターン・sides）は、これまでの 8 カウント（頭 = カウント 1）で決めたものをそのまま使う
+    ＝ 1 つの技が 1 行に収まる（CBL は 5-6 の踏み込み → 1-2-3 で通過）。各行に startCount（頭のカウント）を付け、
+    steps は 5-6-7（準備）→ 1-2-3（本体）の並びにする。動画の頭より前に出る行は 0 秒に切り詰め、startCount はその時刻のカウント。
+    start_count が 5 以外なら何もしない（従来の 1-8）"""
+    routine = (result or {}).get("routine")
+    if start_count != 5 or not isinstance(routine, dict):
+        return result
+    grid = routine.get("grid") or {}
+    beat, period, phase = grid.get("beatSec"), grid.get("unitSec"), grid.get("phaseSec")
+    moves = routine.get("moves")
+    if not (_num(beat) and beat > 0 and isinstance(moves, list) and moves) or routine.get("rowStartCount") == 5:
+        return result
+    timing = routine.get("timing")
+    for mv in moves:
+        t = mv.get("start")
+        if not _num(t):
+            continue
+        ideal = float(t)   # この行のカウント 1 の時刻
+        if ideal <= 0.005 and _num(period) and _num(phase) and period > 0:
+            ideal = phase - period if phase > 1e-6 else 0.0   # 0 秒に切り詰められた頭は、格子の上の本当の頭（0 秒以前）に戻す
+        new = round(max(0.0, ideal - 4 * beat), 2)
+        k = int(round((new - ideal) / beat))
+        mv["start"] = new
+        mv["startCount"] = k % 8 + 1
+        steps = mv.get("steps")
+        if mv.get("stepsSource") == "template":
+            mv["steps"] = template_steps_from5(mv, timing)
+        elif steps:
+            mv["steps"] = swap_steps(steps)
+    routine["rowStartCount"] = 5
+    if isinstance(routine.get("grid"), dict):
+        routine["grid"]["rowStartCount"] = 5
+    return result
+
+
 def main():
     pos = [a for a in sys.argv[1:] if not a.startswith("--")]
     opts = dict(a[2:].split("=", 1) for a in sys.argv[1:] if a.startswith("--") and "=" in a)
@@ -2089,7 +2159,10 @@ def main():
     tracks = pair_sides.load_tracks(tracks_path)
     before = len(((result.get("routine") or {}).get("rawMoves") or (result.get("routine") or {}).get("moves") or []))
     sb = float(opts["swap-beat"]) if opts.get("swap-beat") else None   # 評価用の上書き
+    (result.get("routine") or {}).pop("rowStartCount", None)   # 前回の印（moves は rawMoves から作り直す）
     normalize(result, summary, duration, default_timing, tracks, sb)
+    if opts.get("row-start", str(ROW_START_COUNT)) == "5":
+        reanchor_rows(result)
     after = len(((result.get("routine") or {}).get("moves") or []))
     tmp = result_path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:

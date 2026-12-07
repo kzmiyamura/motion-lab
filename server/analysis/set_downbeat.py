@@ -12,7 +12,11 @@ docs/salsa-knowledge/on2-timing-and-terms.md §1）をコマで見てカウン�
 書き換えるもの: summary.beatGrid.downbeat（元の downbeat は summary.beatGrid.downbeatPrev に 1 回目だけ残す）、
 beatGrid.note、各イベントの count。格子（firstBeatSec・beatIntervalSec）は変えない。
 
-Usage: python set_downbeat.py <measurements.json> --sec=<カウント 1 の時刻（秒）> [--note=<根拠>]
+--count=N: --sec が「カウント N」の時刻のとき（既定 1）。カウント 1 の時刻 = sec - (N-1)×拍。
+beatGrid が無い無音の動画: summary.manualPhase = {sec: <カウント 1 の時刻>, beatSec, source: "manual", note, at} を書く
+（拍は --beat-sec が必須）。normalize_routine.py が無音の格子の位相をこれに合わせる（周期・ドリフトは入れ替わりの当てはめのまま）。
+
+Usage: python set_downbeat.py <measurements.json> --sec=<カウント N の時刻（秒）> [--count=N] [--beat-sec=<1 拍の秒>] [--note=<根拠>]
 """
 import json
 import math
@@ -44,11 +48,28 @@ def manual_downbeat(grid, sec, note="", prev=None):
     return out
 
 
-def apply(meas, sec, note=""):
+def manual_phase(sec, count=1, beat_sec=None, note=""):
+    """beatGrid が無い無音の動画に置くカウント 1 の時刻（summary.manualPhase）"""
+    if not beat_sec or not math.isfinite(beat_sec) or beat_sec <= 0:
+        raise ValueError("beatGrid が無い動画は --beat-sec（1 拍の秒）が必要です")
+    return {
+        "sec": round(float(sec) - (int(count) - 1) * float(beat_sec), 3),
+        "beatSec": round(float(beat_sec), 4),
+        "count": 1,
+        "source": "manual",
+        "note": note,
+        "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+
+
+def apply(meas, sec, note="", count=1, beat_sec=None):
     s = meas.setdefault("summary", {})
     g = s.get("beatGrid")
     if not g or not g.get("beatIntervalSec"):
-        raise ValueError("beatGrid がありません（無音・リズム不明の動画は拍が無いのでカウント 1 も置けない）")
+        mp = manual_phase(sec, count, beat_sec, note)
+        s["manualPhase"] = mp
+        return mp
+    sec = float(sec) - (int(count) - 1) * float(g["beatIntervalSec"])
     prev = g.get("downbeat")
     if prev is not None and (prev.get("source") != "manual") and "downbeatPrev" not in g:
         g["downbeatPrev"] = prev
@@ -72,11 +93,15 @@ def main():
     path = pos[0]
     with open(path, encoding="utf-8") as f:
         meas = json.load(f)
-    db = apply(meas, float(opts["sec"]), opts.get("note", ""))
+    db = apply(meas, float(opts["sec"]), opts.get("note", ""), int(opts.get("count", 1)),
+               float(opts["beat-sec"]) if opts.get("beat-sec") else None)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(meas, f)   # ASCII のまま（analyze_beats.py と同じ）
     os.replace(tmp, path)
+    if "offsetHalfBeats" not in db:
+        print(f"manualPhase set: count-1 sec={db['sec']} beatSec={db['beatSec']}", file=sys.stderr)
+        return
     print(f"downbeat set: sec={db['sec']} offsetHalfBeats={db['offsetHalfBeats']} offbeatGrid={db['offbeatGrid']}",
           file=sys.stderr)
 

@@ -1,4 +1,5 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
+import { useStepRepeat } from '../hooks/useStepRepeat';
 import { nextMiniRate, shortTime } from '../engine/miniControls';
 import styles from './MiniControlBar.module.css';
 
@@ -17,6 +18,8 @@ export type MiniControlBarProps = {
   onTogglePlay: () => void;
   /** コマ送り（長押しで連続）。無ければ ⏮⏭ を出さない */
   onStep?: (dir: 1 | -1) => void;
+  /** 連続のとき、1 コマ動かしたあとシークが終わったら cb を呼ぶ（無ければ 80ms の間隔） */
+  stepSettle?: (cb: () => void) => () => void;
   /** 速度。onRate があるとき、タップで nextMiniRate に切り替える */
   rate?: number;
   onRate?: (r: number) => void;
@@ -33,20 +36,10 @@ export type MiniControlBarProps = {
   extraLeft?: ReactNode;
 };
 
-const STEP_REPEAT_MS = 120;
-
 export function MiniControlBar({
-  currentTime, duration, onSeek, playing, onTogglePlay, onStep, rate, onRate, ab, mirror, onFull, seekStep = 0.1, className, extraLeft,
+  currentTime, duration, onSeek, playing, onTogglePlay, onStep, stepSettle, rate, onRate, ab, mirror, onFull, seekStep = 0.1, className, extraLeft,
 }: MiniControlBarProps) {
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const stop = () => { if (timer.current) { clearInterval(timer.current); timer.current = null; } };
-  const start = (dir: 1 | -1) => {
-    if (!onStep) return;
-    stop();
-    onStep(dir);
-    timer.current = setInterval(() => onStep(dir), STEP_REPEAT_MS);
-  };
-  useEffect(() => stop, []);
+  const { bind } = useStepRepeat(dir => onStep?.(dir), { settle: stepSettle });
 
   const abLabel = !ab || ab.a === null ? 'A-B' : ab.b === null ? 'A→?' : 'A→B';
   const max = Number.isFinite(duration) && duration > 0 ? duration : 100;
@@ -68,8 +61,8 @@ export function MiniControlBar({
         </button>
         {onStep && (
           <>
-            <button className={styles.miniBtn} onPointerDown={() => start(-1)} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} aria-label="コマ戻し（長押し）">⏮</button>
-            <button className={styles.miniBtn} onPointerDown={() => start(1)} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} aria-label="コマ送り（長押し）">⏭</button>
+            <button className={styles.miniBtn} {...bind(-1)} aria-label="コマ戻し（長押し）">⏮</button>
+            <button className={styles.miniBtn} {...bind(1)} aria-label="コマ送り（長押し）">⏭</button>
           </>
         )}
         {extraLeft}

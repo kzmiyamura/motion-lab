@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import type { YouTubePlayer } from 'react-youtube';
+import { nextStepTargetByTime } from '../engine/stepSeek';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 export type SlowRate = 0.01 | 0.05 | 0.1 | 0.25 | 0.5 | 0.75 | 0.8 | 0.9 | 1.0 | 1.25 | 1.5 | 2.0;
@@ -44,7 +45,8 @@ export function useVideoTraining(
   const [loopEnd, setLoopEnd] = useState<number | null>(null);
   const [isLooping, setIsLooping] = useState(false);
   const loopIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const stepIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  /** 直近のコマ送りの目標位置（seekTo は遅れて反映されるので、連打はここに足していく） */
+  const stepTargetRef = useRef<{ t: number; at: number } | null>(null);
 
   // ── Pseudo-slow: interval-based seekTo (video stays paused) ─────────
   const pseudoIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -83,7 +85,6 @@ export function useVideoTraining(
   // Cleanup on unmount
   useEffect(() => {
     return () => {
-      if (stepIntervalRef.current) clearInterval(stepIntervalRef.current);
       if (pseudoIntervalRef.current) clearInterval(pseudoIntervalRef.current);
     };
   }, []);
@@ -151,22 +152,16 @@ export function useVideoTraining(
 
   const stepFrame = useCallback((direction: 1 | -1) => {
     try {
-      const t = playerRef.current?.getCurrentTime?.() ?? 0;
-      playerRef.current?.seekTo(Math.max(0, t + direction * getStepSize(slowRate)), true);
+      const p = playerRef.current;
+      const now = performance.now();
+      const target = nextStepTargetByTime({
+        now, last: stepTargetRef.current, current: p?.getCurrentTime?.() ?? 0,
+        dir: direction, size: getStepSize(slowRate), duration: p?.getDuration?.() ?? Infinity,
+      });
+      stepTargetRef.current = { t: target, at: now };
+      p?.seekTo(target, true);
     } catch { /* ignore */ }
   }, [playerRef, slowRate]);
-
-  const startStep = useCallback((dir: 1 | -1) => {
-    stepFrame(dir);
-    stepIntervalRef.current = setInterval(() => stepFrame(dir), 120);
-  }, [stepFrame]);
-
-  const stopStep = useCallback(() => {
-    if (stepIntervalRef.current) {
-      clearInterval(stepIntervalRef.current);
-      stepIntervalRef.current = null;
-    }
-  }, []);
 
   const markLoop = useCallback((point: 'start' | 'end') => {
     try {
@@ -273,7 +268,7 @@ export function useVideoTraining(
     ytPlaying, setYtPlaying,
     loopStart, loopEnd, isLooping, setIsLooping,
     markLoop, clearLoop,
-    stepFrame, startStep, stopStep, togglePlay,
+    stepFrame, togglePlay,
     applyPreset,
     overlayHandlers,
     pseudoPlayingRef,  // for YouTubeControl to ignore state events during cycling

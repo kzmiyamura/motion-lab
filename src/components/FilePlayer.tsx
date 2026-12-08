@@ -2,6 +2,8 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Hls from 'hls.js';
 import { useLoadProgress } from '../hooks/useLoadProgress';
+import { useStepRepeat, STEP_REPEAT_MS } from '../hooks/useStepRepeat';
+import { nextStepTarget } from '../engine/stepSeek';
 import { useControlsMode } from '../hooks/useControlsMode';
 import { abLoopStep } from '../engine/miniControls';
 import { MiniControlBar, MiniSwitchButton } from './MiniControlBar';
@@ -172,7 +174,8 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
   const sourceFileRef = useRef<File | null>(null);
   /** 開いているファイルの IndexedDB 上の id（端末内コピー。無ければ null） */
   const storedFileIdRef = useRef<number | null>(null);
-  const stepIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  /** コマ送りの目標位置（シーク中の連打は、ここに刻みを足していく） */
+  const stepTargetRef = useRef<number | null>(null);
   const [beat1VideoTime, setBeat1VideoTime] = useState<number | null>(null);
   const prevTimeRef = useRef(0);
   const playerSectionRef = useRef<HTMLDivElement>(null);
@@ -779,17 +782,36 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
   const stepFrame = (dir: 1 | -1) => {
     const el = mediaRef.current;
     if (!el) return;
-    el.currentTime = Math.max(0, el.currentTime + dir * getStepSize(slowRate, detectedFps ?? 30));
+    // 連打でシークがまだ終わっていないうちは、前回の目標位置に足す（古い currentTime を基準にしない）
+    const target = nextStepTarget({
+      seeking: el.seeking, target: stepTargetRef.current, current: el.currentTime,
+      dir, size: getStepSize(slowRate, detectedFps ?? 30), duration: el.duration,
+    });
+    stepTargetRef.current = target;
+    el.currentTime = target;
   };
 
-  const startStep = (dir: 1 | -1) => {
-    stepFrame(dir);
-    stepIntervalRef.current = setInterval(() => stepFrame(dir), 120);
-  };
-
-  const stopStep = () => {
-    if (stepIntervalRef.current) { clearInterval(stepIntervalRef.current); stepIntervalRef.current = null; }
-  };
+  /** 連続のとき、シーク（seeked）が終わってから次の 1 コマを出す。seeked が来ない場合に備えて 400ms で見切る */
+  const stepSettle = useCallback((cb: () => void) => {
+    const el = mediaRef.current;
+    if (!el || !el.seeking) {
+      const t = setTimeout(cb, STEP_REPEAT_MS);
+      return () => clearTimeout(t);
+    }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(t);
+      el.removeEventListener('seeked', finish);
+      cb();
+    };
+    const t = setTimeout(finish, 400);
+    el.addEventListener('seeked', finish);
+    return () => { done = true; clearTimeout(t); el.removeEventListener('seeked', finish); };
+  }, []);
+  const { bind: stepBtn } = useStepRepeat(stepFrame, { settle: stepSettle });
+  const { bind: stepOverlayBtn } = useStepRepeat(stepFrame, { settle: stepSettle, touchAction: 'none' });
 
   const markLoop = (point: 'start' | 'end') => {
     const t = mediaRef.current?.currentTime;
@@ -1032,6 +1054,7 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
       playing={isPlaying}
       onTogglePlay={togglePlay}
       onStep={stepFrame}
+      stepSettle={stepSettle}
       rate={fileViewMode === 'video' ? slowRate : undefined}
       onRate={fileViewMode === 'video' ? (r => applySlowRate(r as SlowRate)) : undefined}
       ab={fileViewMode === 'video' ? { a: loopStart, b: loopEnd, looping: isLooping, onTap: onAbLoopTap } : undefined}
@@ -1069,14 +1092,12 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
         </button>
         <button
           className={styles.stepBtn}
-          onPointerDown={() => startStep(-1)} onPointerUp={stopStep}
-          onPointerLeave={stopStep} onPointerCancel={stopStep}
+          {...stepBtn(-1)}
           title="コマ戻し（長押し）"
         >⏮</button>
         <button
           className={styles.stepBtn}
-          onPointerDown={() => startStep(1)} onPointerUp={stopStep}
-          onPointerLeave={stopStep} onPointerCancel={stopStep}
+          {...stepBtn(1)}
           title="コマ送り（長押し）"
         >⏭</button>
         {source.isVideo && fileViewMode === 'video' && (
@@ -1716,18 +1737,12 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
                   <>
                     <button
                       className={`${styles.stepOverlayBtn} ${styles.stepOverlayBtnLeft}`}
-                      onPointerDown={() => startStep(-1)}
-                      onPointerUp={stopStep}
-                      onPointerLeave={stopStep}
-                      onPointerCancel={stopStep}
+                      {...stepOverlayBtn(-1)}
                       title="コマ戻し（長押し）"
                     >◀</button>
                     <button
                       className={`${styles.stepOverlayBtn} ${styles.stepOverlayBtnRight}`}
-                      onPointerDown={() => startStep(1)}
-                      onPointerUp={stopStep}
-                      onPointerLeave={stopStep}
-                      onPointerCancel={stopStep}
+                      {...stepOverlayBtn(1)}
                       title="コマ送り（長押し）"
                     >▶</button>
                   </>

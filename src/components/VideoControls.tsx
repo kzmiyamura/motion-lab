@@ -1,4 +1,4 @@
-import { useRef, useCallback } from 'react';
+import { useStepRepeat } from '../hooks/useStepRepeat';
 import { SLOW_RATES, ZOOM_PRESETS } from '../hooks/useVideoTraining';
 import type { SlowRate, ZoomPresetId } from '../hooks/useVideoTraining';
 import { SpeedMeter } from './SpeedMeter';
@@ -35,19 +35,7 @@ export function VideoControls({
   onPreset,
   isMirrored = false, onMirrorToggle,
 }: Props) {
-  const stepIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const startStep = useCallback((dir: 1 | -1) => {
-    onStep(dir);
-    stepIntervalRef.current = setInterval(() => onStep(dir), 120);
-  }, [onStep]);
-
-  const stopStep = useCallback(() => {
-    if (stepIntervalRef.current) {
-      clearInterval(stepIntervalRef.current);
-      stepIntervalRef.current = null;
-    }
-  }, []);
+  const { bind } = useStepRepeat(onStep, { intervalMs: 120 });
 
   return (
     <div className={styles.wrapper}>
@@ -63,20 +51,14 @@ export function VideoControls({
 
         <button
           className={styles.stepBtn}
-          onPointerDown={() => startStep(-1)}
-          onPointerUp={stopStep}
-          onPointerLeave={stopStep}
-          onPointerCancel={stopStep}
+          {...bind(-1)}
           title="コマ戻し（長押し）"
         >
           ⏮
         </button>
         <button
           className={styles.stepBtn}
-          onPointerDown={() => startStep(1)}
-          onPointerUp={stopStep}
-          onPointerLeave={stopStep}
-          onPointerCancel={stopStep}
+          {...bind(1)}
           title="コマ送り（長押し）"
         >
           ⏭

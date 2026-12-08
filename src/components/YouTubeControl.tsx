@@ -11,6 +11,7 @@ import { TabShareAnalyzer } from './TabShareAnalyzer';
 import { useWakeLock } from '../hooks/useWakeLock';
 import { useControlsMode } from '../hooks/useControlsMode';
 import { MiniControlBar, MiniSwitchButton } from './MiniControlBar';
+import { useStepRepeat } from '../hooks/useStepRepeat';
 import styles from './YouTubeControl.module.css';
 
 const HISTORY_KEY = 'motionlab:yt-history';
@@ -226,6 +227,7 @@ export function YouTubeControl({
   } = useBpmMeasure(handleMeasuredBpm, bpm);
 
   const video = useVideoTraining(playerRef, viewMode === 'video', overlayTapRef);
+  const { bind: stepBtn } = useStepRepeat(video.stepFrame, { intervalMs: 120, touchAction: 'none' });
   useWakeLock(video.ytPlaying);
 
   // ── Unified playback rate effect ──────────────────────────────────────
@@ -601,18 +603,12 @@ export function YouTubeControl({
                 <>
                   <button
                     className={`${styles.stepOverlayBtn} ${styles.stepOverlayBtnLeft}`}
-                    onPointerDown={() => video.startStep(-1)}
-                    onPointerUp={video.stopStep}
-                    onPointerLeave={video.stopStep}
-                    onPointerCancel={video.stopStep}
+                    {...stepBtn(-1)}
                     title="コマ戻し（長押し）"
                   >◀</button>
                   <button
                     className={`${styles.stepOverlayBtn} ${styles.stepOverlayBtnRight}`}
-                    onPointerDown={() => video.startStep(1)}
-                    onPointerUp={video.stopStep}
-                    onPointerLeave={video.stopStep}
-                    onPointerCancel={video.stopStep}
+                    {...stepBtn(1)}
                     title="コマ送り（長押し）"
                   >▶</button>
                 </>

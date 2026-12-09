@@ -21,7 +21,7 @@ import { pipeline } from 'node:stream/promises';
 import { Router } from 'express';
 import { requireWriteToken } from '../auth.js';
 import { ORIGINALS_DIR, registerUploadedVideo, STORAGE_DIR } from './videos.js';
-import { CHUNK_SIZE, chunkSizeOf, expectedChunkBytes, findResumable, type UploadMeta } from '../uploadSession.js';
+import { CHUNK_SIZE, chunkSizeOf, expectedChunkBytes, findResumable, isEmptyLegacySession, type UploadMeta } from '../uploadSession.js';
 
 export const UPLOADS_TMP_DIR = path.join(STORAGE_DIR, 'uploads-tmp');
 
@@ -110,6 +110,8 @@ uploadsRouter.post('/', requireWriteToken, async (req, res) => {
 uploadsRouter.get('/:uploadId', async (req, res) => {
   const meta = await readMeta(req.params.uploadId);
   if (!meta) return res.status(404).json({ error: 'not found' });
+  // 古い 50MB セッションで 1 つも受信していないものは、続きが無い。404 にして新しい 4MB のセッションを作り直させる
+  if (await isEmptyLegacySession(dirOf(req.params.uploadId), meta)) return res.status(404).json({ error: 'not found' });
   res.json({ totalChunks: meta.totalChunks, chunkSize: chunkSizeOf(meta), receivedChunks: await receivedChunks(req.params.uploadId) });
 });
 

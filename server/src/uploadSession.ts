@@ -42,6 +42,20 @@ export function sameUpload(meta: UploadMeta, req: { filename: string; size: numb
   return meta.filename === req.filename;
 }
 
+/** 受信済み（書き込み完了）のチャンク数 */
+export async function countParts(dir: string): Promise<number> {
+  const names = await readdir(dir).catch(() => [] as string[]);
+  return names.filter(n => /^\d+\.part$/.test(n)).length;
+}
+
+/**
+ * 古い（chunkSize の無い = 50MB の）セッションで、まだ 1 チャンクも受信していないもの。
+ * 続きが無いので再開の対象にせず、新しい 4MB のセッションに移らせる（受信済みがあるものは 50MB のまま再開する）。
+ */
+export async function isEmptyLegacySession(dir: string, meta: Pick<UploadMeta, 'chunkSize'>): Promise<boolean> {
+  return !meta.chunkSize && (await countParts(dir)) === 0;
+}
+
 /** 24 時間以内の未完了セッションから、同じファイルのものを探す（複数あれば更新が新しい方） */
 export async function findResumable(
   tmpDir: string,
@@ -62,6 +76,7 @@ export async function findResumable(
       continue;
     }
     if (!sameUpload(meta, req)) continue;
+    if (await isEmptyLegacySession(dir, meta)) continue;
     if (!best || st.mtimeMs > best.mtime) best = { uploadId: name, meta, mtime: st.mtimeMs };
   }
   return best ? { uploadId: best.uploadId, meta: best.meta } : null;

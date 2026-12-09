@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
-  CHUNK_SIZE, LEGACY_CHUNK_SIZE, chunkSizeOf, expectedChunkBytes, findResumable, sameUpload, type UploadMeta,
+  CHUNK_SIZE, LEGACY_CHUNK_SIZE, chunkSizeOf, expectedChunkBytes, findResumable, isEmptyLegacySession, sameUpload, type UploadMeta,
 } from './uploadSession.js';
 
 const MB = 1024 * 1024;
@@ -72,14 +72,39 @@ test('findResumable: 同じ fingerprint の未完了セッションが返る。s
   }
 });
 
-test('findResumable: 受信中の古い 50MB セッション（fingerprint 無し）も filename + size で見つかり、50MB のまま返る', async () => {
+test('findResumable: 受信済みのある古い 50MB セッション（fingerprint 無し）は filename + size で見つかり、50MB のまま返る', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'uploads-'));
   try {
     const OLD = '44444444-4444-4444-4444-444444444444';
     await session(root, OLD, meta());
+    await writeFile(path.join(root, OLD, '0.part'), 'x');
     const hit = await findResumable(root, { filename: 'a.mp4', size: 120 * MB, fingerprint: 'fpNew' });
     assert.equal(hit?.uploadId, OLD);
     assert.equal(chunkSizeOf(hit!.meta), 50 * MB);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('受信 0 件の古い 50MB セッションは再開の対象にしない（新しい 4MB のセッションに移る）。GET は 404 にする判定になる', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'uploads-'));
+  try {
+    const EMPTY = '55555555-5555-5555-5555-555555555555';
+    const HAS = '66666666-6666-6666-6666-666666666666';
+    await session(root, EMPTY, meta({ filename: 'e.mp4' }));
+    await session(root, HAS, meta({ filename: 'h.mp4' }));
+    await writeFile(path.join(root, HAS, '0.part'), 'x');
+    await writeFile(path.join(root, HAS, '1.part.abc.tmp'), 'x');           // 書き込み途中の .tmp は受信済みに数えない
+
+    assert.equal(await findResumable(root, { filename: 'e.mp4', size: 120 * MB }), null);
+    assert.equal(await findResumable(root, { filename: 'e.mp4', size: 120 * MB, fingerprint: 'fp' }), null);
+    assert.equal((await findResumable(root, { filename: 'h.mp4', size: 120 * MB }))?.uploadId, HAS);
+
+    // GET /api/uploads/:id が 404 を返す条件
+    assert.equal(await isEmptyLegacySession(path.join(root, EMPTY), meta()), true);
+    assert.equal(await isEmptyLegacySession(path.join(root, HAS), meta()), false);
+    // 新しいセッション（chunkSize あり）は 0 件でも対象（同じファイルの再開に使う）
+    assert.equal(await isEmptyLegacySession(path.join(root, EMPTY), meta({ chunkSize: CHUNK_SIZE })), false);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

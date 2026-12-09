@@ -11,6 +11,7 @@ import { loadLabel } from '../engine/loadProgress';
 import { requestDriveToken, revokeDriveToken, getStoredToken } from '../engine/googleAuth';
 import { listMediaFiles, fetchFileBlob, findOrCreateFolder, uploadFileResumable, createPublicPermission, type DriveFile, type UploadStats } from '../engine/googleDrive';
 import { uploadVideoToHomeServer, type HomeUploadStats } from '../engine/homeServer';
+import { clearPendingUpload, loadPendingUpload, savePendingUpload, type PendingUpload } from '../engine/pendingUpload';
 import { saveFile, listFiles, deleteFile, type StoredFile } from '../engine/localFileStore';
 import { SLOW_RATES, ZOOM_PRESETS, getStepSize, PSEUDO_SLOW_RATES, type SlowRate, type ZoomState } from '../hooks/useVideoTraining';
 import { useWakeLock } from '../hooks/useWakeLock';
@@ -158,6 +159,10 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
   type HomeUploadStatus = 'idle' | 'uploading' | 'done' | 'error';
   const [homeUploadStatus, setHomeUploadStatus] = useState<HomeUploadStatus>('idle');
   const [homeUploadStats, setHomeUploadStats] = useState<HomeUploadStats | null>(null);
+  /** 送信中のキャンセル用 */
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  /** 途中で止まったアップロードの記録（開き直したあと「続きを送る」で再開する） */
+  const [pendingUpload, setPendingUpload] = useState<PendingUpload | null>(() => loadPendingUpload());
   const [homeUploadError, setHomeUploadError] = useState('');
   /** ThinkCentre 保存完了後の「端末内コピーを消すか」確認の状態 */
   type LocalCopyPrompt = 'ask' | 'deleting' | 'deleted' | 'kept' | null;
@@ -1009,16 +1014,47 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
     setHomeUploadError('');
     setHomeUploadStats(null);
     setHomeUploadStatus('uploading');
+    const ctrl = new AbortController();
+    uploadAbortRef.current = ctrl;
     try {
-      await uploadVideoToHomeServer(HOME_SERVER_URL, file, stats => setHomeUploadStats(stats));
+      await uploadVideoToHomeServer(HOME_SERVER_URL, file, stats => setHomeUploadStats(stats), {
+        signal: ctrl.signal,
+        // 端末内にコピーがあれば、開き直したあとでも続きを送れるよう記録しておく
+        onSession: uploadId => {
+          const storedId = storedFileIdRef.current;
+          if (storedId == null) return;
+          const rec = { storedId, uploadId, name: file.name, size: file.size };
+          savePendingUpload(rec);
+          setPendingUpload({ ...rec, at: Date.now() });
+        },
+      });
+      clearPendingUpload();
+      setPendingUpload(null);
       setHomeUploadStatus('done');
       // 端末内コピーがあれば、消すかどうかを聞く
       setLocalCopyPrompt(storedFileIdRef.current != null ? 'ask' : null);
     } catch (e) {
-      setHomeUploadError(e instanceof Error ? e.message : '保存に失敗しました。');
-      setHomeUploadStatus('error');
+      if (e instanceof Error && e.name === 'AbortError') {
+        // ユーザーが止めた: エラーにしない。受信済みの分は残り、もう一度押せば続きから送る
+        setHomeUploadStatus('idle');
+      } else {
+        setHomeUploadError(e instanceof Error ? e.message : '保存に失敗しました。');
+        setHomeUploadStatus('error');
+      }
+    } finally {
+      if (uploadAbortRef.current === ctrl) uploadAbortRef.current = null;
     }
   };
+
+  /** 再読み込み後の再開: 端末内に残したファイルを開いて、ボタン 1 つで続きを送る */
+  const resumePendingUpload = () => {
+    const pend = pendingUpload;
+    const sf = pend && storedFiles.find(f => f.id === pend.storedId);
+    if (!sf) return;
+    handleStoredFileOpen(sf);
+    void handleHomeServerUpload();
+  };
+  const pendingStored = pendingUpload ? storedFiles.find(f => f.id === pendingUpload.storedId) : undefined;
 
   /** ThinkCentre 保存後、アプリ内（IndexedDB）の端末内コピーを削除する。再生中の動画はそのまま */
   const handleDeleteLocalCopy = async () => {
@@ -1586,6 +1622,18 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
                   style={{ width: `${homeUploadStats?.percent ?? 0}%` }}
                 />
               </div>
+              {homeUploadStats && homeUploadStats.resumedBytes > 0 && (
+                <span className={styles.uploadProgressLabel}>前回の続きから（{fmtBytes(homeUploadStats.resumedBytes)} 送信済み）</span>
+              )}
+              {homeUploadStats?.state === 'waiting-network' && (
+                <span className={styles.uploadProgressLabel}>📶 電波待ち…戻ったら自動で続けます</span>
+              )}
+              {homeUploadStats?.state === 'retrying' && (
+                <span className={styles.uploadProgressLabel}>通信が不安定です。少し待ってから送り直します…</span>
+              )}
+              {homeUploadStats?.state === 'confirming' && (
+                <span className={styles.uploadProgressLabel}>確認待ち（届いたかサーバーに確かめています）</span>
+              )}
               {homeUploadStats ? (
                 <div className={styles.uploadStatsRow}>
                   <span className={styles.uploadPct}>{homeUploadStats.percent}%</span>
@@ -1602,6 +1650,9 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
               ) : (
                 <span className={styles.uploadProgressLabel}>アップロード開始中…</span>
               )}
+              <button className={styles.confirmNo} onClick={() => uploadAbortRef.current?.abort()}>
+                中断（あとで続きから送れます）
+              </button>
             </div>
           )}
         </div>
@@ -1931,6 +1982,17 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
                 <p className={styles.dropHint}>MP3・MP4・WAV・M4A・OGG / カメラで録画も可</p>
                 {isSaving && <p className={styles.savingMsg}>保存中…</p>}
               </div>
+
+              {pendingUpload && pendingStored && (
+                <div className={styles.savedSection}>
+                  <p className={styles.savedLabel}>
+                    未完了のアップロードがあります（{pendingUpload.name}・{fmtBytes(pendingUpload.size)}）
+                  </p>
+                  <button className={styles.uploadBtn} onClick={resumePendingUpload}>
+                    🏠 続きを送る
+                  </button>
+                </div>
+              )}
 
               {storedFiles.length > 0 && (
                 <div className={styles.savedSection}>

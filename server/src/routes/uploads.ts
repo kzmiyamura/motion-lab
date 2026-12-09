@@ -4,7 +4,9 @@
  * Cloudflare Pages の relay（/relay/*）は1リクエストのボディが 100MB までのため、
  * 大きい動画は CHUNK_SIZE ごとに分けて送り、ここでつなぎ直す。
  *
- *   POST /api/uploads                     { filename, title?, size, folderId? } → { uploadId, chunkSize, totalChunks }
+ *   POST /api/uploads                     { filename, title?, size, folderId?, fingerprint? }
+ *                                         → { uploadId, chunkSize, totalChunks, receivedChunks, resumed }
+ *                                         24 時間以内の未完了で同じファイル（size と fingerprint、無ければ filename）があれば、それを返す（resumed: true）
  *   GET  /api/uploads/:uploadId           → { receivedChunks: number[] }（途中再開用）
  *   PUT  /api/uploads/:uploadId/chunks/:i  生バイト（application/octet-stream）
  *   POST /api/uploads/:uploadId/complete  → 202 { id, status: 'processing' }
@@ -13,28 +15,18 @@
  */
 import { randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Router } from 'express';
 import { requireWriteToken } from '../auth.js';
 import { ORIGINALS_DIR, registerUploadedVideo, STORAGE_DIR } from './videos.js';
+import { CHUNK_SIZE, chunkSizeOf, expectedChunkBytes, findResumable, type UploadMeta } from '../uploadSession.js';
 
 export const UPLOADS_TMP_DIR = path.join(STORAGE_DIR, 'uploads-tmp');
 
-/** 1チャンクの大きさ。relay の 100MB 上限に対して余裕を持たせる */
-export const CHUNK_SIZE = 50 * 1024 * 1024;
 const MAX_FILE_SIZE = 4 * 1024 * 1024 * 1024; // 4GB（一括アップロードと同じ上限）
 const STALE_MS = 24 * 60 * 60 * 1000;
-
-interface UploadMeta {
-  filename: string;
-  title: string;
-  size: number;
-  folderId: string | null;
-  totalChunks: number;
-  createdAt: number;
-}
 
 const UPLOAD_ID_RE = /^[0-9a-f-]{36}$/;
 
@@ -74,7 +66,7 @@ async function sweepStale(): Promise<void> {
 export const uploadsRouter = Router();
 
 uploadsRouter.post('/', requireWriteToken, async (req, res) => {
-  const body = (req.body ?? {}) as { filename?: string; title?: string; size?: number; folderId?: string | null };
+  const body = (req.body ?? {}) as { filename?: string; title?: string; size?: number; folderId?: string | null; fingerprint?: string };
   const filename = body.filename?.trim();
   const size = Number(body.size);
   if (!filename || !Number.isInteger(size) || size <= 0) {
@@ -83,6 +75,22 @@ uploadsRouter.post('/', requireWriteToken, async (req, res) => {
   if (size > MAX_FILE_SIZE) return res.status(413).json({ error: 'file too large' });
 
   await sweepStale();
+  const fingerprint = typeof body.fingerprint === 'string' && body.fingerprint.length <= 200 ? body.fingerprint.trim() || undefined : undefined;
+
+  // 同じファイルの未完了セッションがあれば、新しく作らずにそれを返す（localStorage が消えた・選び直した場合の再開）
+  const found = await findResumable(UPLOADS_TMP_DIR, { filename, size, fingerprint });
+  if (found) {
+    const nowD = new Date();
+    await utimes(dirOf(found.uploadId), nowD, nowD).catch(() => {});   // 再開した分は掃除の期限を延ばす
+    return res.status(200).json({
+      uploadId: found.uploadId,
+      chunkSize: chunkSizeOf(found.meta),
+      totalChunks: found.meta.totalChunks,
+      receivedChunks: await receivedChunks(found.uploadId),
+      resumed: true,
+    });
+  }
+
   const uploadId = randomUUID();
   const meta: UploadMeta = {
     filename,
@@ -91,16 +99,18 @@ uploadsRouter.post('/', requireWriteToken, async (req, res) => {
     folderId: body.folderId?.trim() || null,
     totalChunks: Math.ceil(size / CHUNK_SIZE),
     createdAt: Date.now(),
+    chunkSize: CHUNK_SIZE,
+    ...(fingerprint ? { fingerprint } : {}),
   };
   await mkdir(dirOf(uploadId), { recursive: true });
   await writeFile(path.join(dirOf(uploadId), 'meta.json'), JSON.stringify(meta));
-  res.status(201).json({ uploadId, chunkSize: CHUNK_SIZE, totalChunks: meta.totalChunks });
+  res.status(201).json({ uploadId, chunkSize: CHUNK_SIZE, totalChunks: meta.totalChunks, receivedChunks: [], resumed: false });
 });
 
 uploadsRouter.get('/:uploadId', async (req, res) => {
   const meta = await readMeta(req.params.uploadId);
   if (!meta) return res.status(404).json({ error: 'not found' });
-  res.json({ totalChunks: meta.totalChunks, chunkSize: CHUNK_SIZE, receivedChunks: await receivedChunks(req.params.uploadId) });
+  res.json({ totalChunks: meta.totalChunks, chunkSize: chunkSizeOf(meta), receivedChunks: await receivedChunks(req.params.uploadId) });
 });
 
 uploadsRouter.put('/:uploadId/chunks/:index', requireWriteToken, async (req, res) => {
@@ -112,7 +122,7 @@ uploadsRouter.put('/:uploadId/chunks/:index', requireWriteToken, async (req, res
   if (!Number.isInteger(index) || index < 0 || index >= meta.totalChunks) {
     return res.status(400).json({ error: 'invalid chunk index' });
   }
-  const expected = index === meta.totalChunks - 1 ? meta.size - CHUNK_SIZE * index : CHUNK_SIZE;
+  const expected = expectedChunkBytes(meta, index);
 
   // 途中で切れた書き込みを受信済みと誤認しないよう、.tmp に書いてから rename する
   const partPath = path.join(dirOf(uploadId), `${index}.part`);

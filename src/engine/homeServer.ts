@@ -3,7 +3,19 @@
  *   VITE_HOME_SERVER_URL — Cloudflare Tunnel 経由の公開URL（末尾スラッシュなし）
  */
 
-export class HomeServerApiError extends Error {}
+export class HomeServerApiError extends Error {
+  /** HTTP ステータス（通信エラーなど、応答が無いときは未指定） */
+  status?: number;
+  constructor(message: string, status?: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** ユーザーがアップロードを止めた（AbortSignal）。エラー表示は出さず、続きは次回に再開できる */
+export class UploadAbortedError extends Error {
+  constructor() { super('アップロードを中断しました'); this.name = 'AbortError'; }
+}
 
 /** 書き込み系APIの共有トークン（server 側の API_WRITE_TOKEN と同値を設定） */
 const WRITE_TOKEN = (import.meta.env.VITE_HOME_SERVER_TOKEN ?? '') as string;
@@ -14,12 +26,24 @@ export function authHeaders(): Record<string, string> {
 }
 
 /** uploadVideoToHomeServer の進捗情報（googleDrive.ts の UploadStats と同構造） */
+/**
+ * 送信の状態。waiting-network = 電波待ち（オフライン）、retrying = 失敗して待ってから再試行、
+ * confirming = 推定の上限に張り付いたまま 20 秒以上たち、届いたかサーバーの確認を待っている
+ */
+export type HomeUploadState = 'sending' | 'waiting-network' | 'retrying' | 'confirming';
+/** 推定が上限に張り付いたままこの時間たったら、表示を「確認待ち」にする */
+export const CONFIRMING_AFTER_MS = 20_000;
+
 export interface HomeUploadStats {
   percent: number;
   loaded: number;
   total: number;
   speedBps: number;
   etaSec: number;
+  /** 送信の状態（電波待ち・再試行を画面に出すため） */
+  state: HomeUploadState;
+  /** 再開したとき、すでに送信済みだった量（バイト）。新規は 0 */
+  resumedBytes: number;
 }
 
 export interface HomeServerVideo {
@@ -44,8 +68,12 @@ export interface HomeServerFolder {
   createdAt: string;
 }
 
-/** 1チャンクあたりの再試行回数（通信の瞬断対策） */
-const CHUNK_MAX_ATTEMPTS = 4;
+/** 再試行の待ち時間: 1 秒から倍々に増やし、上限 30 秒。あきらめずに何度でも再試行する */
+export const RETRY_BASE_MS = 1000;
+export const RETRY_MAX_MS = 30_000;
+export const retryDelayMs = (attempt: number) => Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** (attempt - 1));
+/** 再試行しても直らない応答（認証・上限・セッション消失・チャンク不正）。これだけは打ち切る */
+const FATAL_STATUS = new Set([400, 401, 403, 404, 413]);
 /** 途中再開用: ファイルごとの uploadId を覚えておく localStorage キー */
 const RESUME_KEY_PREFIX = 'motionlab-home-upload:';
 
@@ -78,8 +106,9 @@ async function postJson<T>(url: string, body: unknown): Promise<{ status: number
 const CHUNK_STALL_MS = 60_000;
 
 /** 1チャンクを XHR で PUT する（進捗取得のため fetch ではなく XHR） */
-function putChunk(url: string, blob: Blob, onLoaded: (loaded: number) => void): Promise<void> {
+function putChunk(url: string, blob: Blob, onLoaded: (loaded: number) => void, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(new UploadAbortedError()); return; }
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', url);
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
@@ -98,7 +127,10 @@ function putChunk(url: string, blob: Blob, onLoaded: (loaded: number) => void): 
         xhr.abort();
       }
     }, 5000);
-    const finish = (fn: () => void) => { clearInterval(watchdog); fn(); };
+    let userAborted = false;
+    const onAbortSignal = () => { userAborted = true; xhr.abort(); };
+    signal?.addEventListener('abort', onAbortSignal);
+    const finish = (fn: () => void) => { clearInterval(watchdog); signal?.removeEventListener('abort', onAbortSignal); fn(); };
 
     xhr.upload.addEventListener('progress', e => {
       lastProgressAt = Date.now();
@@ -107,40 +139,176 @@ function putChunk(url: string, blob: Blob, onLoaded: (loaded: number) => void): 
     });
     xhr.addEventListener('load', () => finish(() => {
       if (xhr.status >= 200 && xhr.status < 300) resolve();
-      else reject(new HomeServerApiError(`アップロード失敗: HTTP ${xhr.status}`));
+      else reject(new HomeServerApiError(`アップロード失敗: HTTP ${xhr.status}`, xhr.status));
     }));
     xhr.addEventListener('error', () => finish(() =>
       reject(new HomeServerApiError('アップロード中にネットワークエラーが発生しました')),
     ));
     xhr.addEventListener('abort', () => finish(() =>
-      reject(new HomeServerApiError(stalled
-        ? '送信が1分以上進まなかったため中断しました'
-        : 'アップロードがキャンセルされました')),
+      reject(userAborted
+        ? new UploadAbortedError()
+        : new HomeServerApiError(stalled ? '送信が1分以上進まなかったため中断しました' : 'アップロードが中断されました')),
     ));
     xhr.send(blob);
   });
 }
 
-const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+/** 中止できる待ち */
+function waitMs(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(new UploadAbortedError()); return; }
+    const onAbort = () => { clearTimeout(t); reject(new UploadAbortedError()); };
+    const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+const isOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false;
+
+/** オンラインに戻る（online イベント）まで待つ。中止できる */
+function waitOnline(signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(new UploadAbortedError()); return; }
+    const cleanup = () => { window.removeEventListener('online', onOnline); signal?.removeEventListener('abort', onAbort); };
+    const onOnline = () => { cleanup(); resolve(); };
+    const onAbort = () => { cleanup(); reject(new UploadAbortedError()); };
+    window.addEventListener('online', onOnline);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * send が成功するまで、あきらめずに何度でも送り直す（電波の悪い場所向け）。
+ * - オフライン（navigator.onLine === false）の間は送らずに待ち、online イベントで即座に再開する。
+ * - 失敗したら待ち時間を倍々に増やして（上限 30 秒）再試行する。回数の上限は無い。
+ * - 認証・上限・セッション消失など、再試行しても直らない応答（FATAL_STATUS）だけは打ち切る。
+ * - signal が中止されたら UploadAbortedError で止まる。
+ */
+export async function sendWithRetry(
+  send: () => Promise<void>,
+  opts: { signal?: AbortSignal; onState?: (s: HomeUploadState) => void } = {},
+): Promise<void> {
+  const { signal, onState } = opts;
+  let attempt = 0;
+  for (;;) {
+    if (signal?.aborted) throw new UploadAbortedError();
+    if (!isOnline()) {
+      onState?.('waiting-network');
+      await waitOnline(signal);
+      attempt = 0;
+    }
+    onState?.('sending');
+    try {
+      await send();
+      return;
+    } catch (e) {
+      if (signal?.aborted || e instanceof UploadAbortedError) throw new UploadAbortedError();
+      if (e instanceof HomeServerApiError && e.status !== undefined && FATAL_STATUS.has(e.status)) throw e;
+      attempt++;
+      if (!isOnline()) continue;              // 電波が切れたのなら、上で戻るのを待つ
+      onState?.('retrying');
+      await waitMs(retryDelayMs(attempt), signal);
+    }
+  }
+}
+
+/** sendWithRetry で結果を返せるようにしたもの（開始・結合の POST 用） */
+async function retryRequest<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const box: { v?: T } = {};
+  await sendWithRetry(async () => { box.v = await fn(); }, { signal });
+  return box.v as T;
+}
+
+/** 送信中に画面を消させない（Screen Wake Lock）。表示に戻ったら取り直す。戻り値で解放。非対応の端末では何もしない */
+export function keepScreenAwake(): () => void {
+  if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return () => {};
+  let sentinel: WakeLockSentinel | null = null;
+  let released = false;
+  const acquire = async () => {
+    if (released || sentinel) return;
+    try {
+      const s = await navigator.wakeLock.request('screen');
+      if (released) { void s.release().catch(() => {}); return; }
+      sentinel = s;
+      s.addEventListener('release', () => { if (sentinel === s) sentinel = null; });
+    } catch { /* 権限拒否・省電力モードなど。送信は続ける */ }
+  };
+  const onVisible = () => { if (document.visibilityState === 'visible') void acquire(); };
+  document.addEventListener('visibilitychange', onVisible);
+  void acquire();
+  return () => {
+    released = true;
+    document.removeEventListener('visibilitychange', onVisible);
+    void sentinel?.release().catch(() => {});
+    sentinel = null;
+  };
+}
+
+/**
+ * ファイルの指紋: 先頭 1MB・末尾 1MB・サイズから作る SHA-256（16 進）。
+ * 写真から選び直すと lastModified や名前が変わっても、同じ動画なら同じ値になる。作れない環境では undefined。
+ */
+export async function fileFingerprint(file: Blob): Promise<string | undefined> {
+  try {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) return undefined;
+    const MB = 1024 * 1024;
+    const head = await file.slice(0, MB).arrayBuffer();
+    const tail = await file.slice(Math.max(0, file.size - MB)).arrayBuffer();
+    const buf = new Uint8Array(8 + head.byteLength + tail.byteLength);
+    new DataView(buf.buffer).setBigUint64(0, BigInt(file.size));
+    buf.set(new Uint8Array(head), 8);
+    buf.set(new Uint8Array(tail), 8 + head.byteLength);
+    const digest = new Uint8Array(await subtle.digest('SHA-256', buf));
+    return [...digest].map(b => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return undefined;
+  }
+}
+
+export interface UploadOptions {
+  /** 中止（ユーザーのキャンセル）。受信済みの分は残るので、同じファイルで続きから再開できる */
+  signal?: AbortSignal;
+  /** セッション（uploadId）が決まったとき。再読み込み後の再開用の記録に使う */
+  onSession?: (uploadId: string) => void;
+}
 
 /**
  * 動画ファイルを ThinkCentre サーバーへ分割アップロードする。
- * relay（Cloudflare Pages）の 100MB/リクエスト上限を避けるため、サーバー指定のサイズ（50MB）に分けて送る。
- * チャンク単位で再試行し、失敗しても同じファイルを選び直せば受信済みの分を飛ばして再開する。
+ * relay（Cloudflare Pages）の 100MB/リクエスト上限を避けるため、サーバー指定のサイズ（4MB）に分けて送る。
+ * チャンクはあきらめずに何度でも送り直し（上限 30 秒の指数待ち）、電波が無い間は待つ。
+ * 同じファイルを選び直せば受信済みの分を飛ばして再開する（localStorage の鍵、無ければファイルの指紋でサーバーが照合）。
  * @returns アップロードされた動画の id
  */
 export async function uploadVideoToHomeServer(
   baseUrl: string,
   file: File,
   onProgress?: (stats: HomeUploadStats) => void,
+  options: UploadOptions = {},
 ): Promise<string> {
-  // 1. 前回の続きがあれば再開、無ければ新規開始
+  const { signal } = options;
+  if (signal?.aborted) throw new UploadAbortedError();
+  const releaseWake = keepScreenAwake();
+  try {
+    return await uploadInner(baseUrl, file, onProgress, options);
+  } finally {
+    releaseWake();
+  }
+}
+
+async function uploadInner(
+  baseUrl: string,
+  file: File,
+  onProgress: ((stats: HomeUploadStats) => void) | undefined,
+  { signal, onSession }: UploadOptions,
+): Promise<string> {
+  // 1. 前回の続きがあれば再開、無ければ新規開始（サーバーも同じファイルの未完了を探して返す）
   let uploadId = loadResumeId(file);
   let chunkSize = 0;
   let totalChunks = 0;
   let received = new Set<number>();
   if (uploadId) {
-    const res = await fetch(`${baseUrl}/api/uploads/${uploadId}`).catch(() => null);
+    const res = await fetch(`${baseUrl}/api/uploads/${uploadId}`, { signal }).catch(() => null);
     if (res?.ok) {
       const data = await res.json() as { chunkSize: number; totalChunks: number; receivedChunks: number[] };
       ({ chunkSize, totalChunks } = data);
@@ -149,35 +317,55 @@ export async function uploadVideoToHomeServer(
       uploadId = null;
     }
   }
+  if (signal?.aborted) throw new UploadAbortedError();
   if (!uploadId) {
-    const { status, data } = await postJson<{ uploadId?: string; chunkSize?: number; totalChunks?: number; message?: string; error?: string }>(
-      `${baseUrl}/api/uploads`,
-      { filename: file.name, title: file.name, size: file.size },
-    );
+    const fingerprint = await fileFingerprint(file);
+    // 開始の POST も、電波が悪くても粘る（致命的な応答だけ打ち切る）
+    type StartData = { uploadId?: string; chunkSize?: number; totalChunks?: number; receivedChunks?: number[]; resumed?: boolean; message?: string; error?: string };
+    const { status, data } = await retryRequest(async () => {
+      let r;
+      try {
+        r = await postJson<StartData>(
+          `${baseUrl}/api/uploads`,
+          { filename: file.name, title: file.name, size: file.size, ...(fingerprint ? { fingerprint } : {}) },
+        );
+      } catch {
+        throw new HomeServerApiError('アップロードの開始で通信エラーが発生しました');
+      }
+      if (r.status >= 500) throw new HomeServerApiError(`アップロード開始に失敗しました: HTTP ${r.status}`, r.status);
+      return r;
+    }, signal);
     if (status < 200 || status >= 300 || !data.uploadId || !data.chunkSize || !data.totalChunks) {
-      throw new HomeServerApiError(data.message ?? `アップロード開始に失敗しました: HTTP ${status}`);
+      throw new HomeServerApiError(data.message ?? `アップロード開始に失敗しました: HTTP ${status}`, status);
     }
     uploadId = data.uploadId;
     chunkSize = data.chunkSize;
     totalChunks = data.totalChunks;
+    // 古いサーバーは receivedChunks を返さない（= 新規）
+    received = new Set(Array.isArray(data.receivedChunks) ? data.receivedChunks : []);
     saveResumeId(file, uploadId);
   }
+  const id = uploadId as string;
+  onSession?.(id);
 
   // 2. 未受信のチャンクを順に送る
   const startTime = Date.now();
   const alreadyLoaded = [...received].reduce(
     (sum, i) => sum + Math.min(chunkSize, file.size - i * chunkSize), 0,
   );
+  const resumedBytes = alreadyLoaded;
   let doneBytes = alreadyLoaded;
   // 表示は後戻りさせない。iOS Safari はチャンクを送信バッファに積んだ時点で全量を報告し、
   // 送り直し（再試行）が入るとそのチャンクの先頭まで戻るため、そのままだとバーが 0 に戻って見える
   let shownLoaded = alreadyLoaded;
-  // iOS Safari はチャンクを送信バッファに積んだ瞬間に loaded=全量を報告し、実送信が終わるまで（50MB で
-  // 1 分以上）何も来ない。報告をそのまま使うとバーが 1 チャンク分先へ飛んで止まって見えるので、
+  // iOS Safari はチャンクを送信バッファに積んだ瞬間に loaded=全量を報告し、実送信が終わるまで
+  // 何も来ない。報告をそのまま使うとバーが 1 チャンク分先へ飛んで止まって見えるので、
   // 送信中の量は「実測の速さ × 経過時間」で上限をかけ、タイマーで少しずつ進める
   let chunkSize_ = 0;
   let chunkStart = Date.now();
   let lastInFlight = 0;
+  let state: HomeUploadState = 'sending';
+  let cappedSince: number | null = null;
   let sentBytes = 0;   // この回に送り終えたバイト数（速さの実測用）
   let sentMs = 0;
   const estimateInFlight = (reported: number) => {
@@ -189,7 +377,14 @@ export async function uploadVideoToHomeServer(
   };
   const report = (inFlight: number) => {
     lastInFlight = inFlight;
-    shownLoaded = Math.max(shownLoaded, doneBytes + estimateInFlight(inFlight));
+    const est = estimateInFlight(inFlight);
+    shownLoaded = Math.max(shownLoaded, doneBytes + est);
+    // 推定が上限（チャンクの 98%）に張り付いている間は、止まって見える。20 秒続いたら「確認待ち」と出す
+    const capped = chunkSize_ > 0 && est >= chunkSize_ * 0.98 - 1;
+    if (!capped) cappedSince = null;
+    else if (cappedSince === null) cappedSince = Date.now();
+    const shownState: HomeUploadState =
+      state === 'sending' && cappedSince !== null && Date.now() - cappedSince >= CONFIRMING_AFTER_MS ? 'confirming' : state;
     const loaded = shownLoaded;
     const elapsedSec = (Date.now() - startTime) / 1000;
     const speedBps = elapsedSec > 0 ? (loaded - alreadyLoaded) / elapsedSec : 0;
@@ -199,8 +394,11 @@ export async function uploadVideoToHomeServer(
       total: file.size,
       speedBps,
       etaSec: speedBps > 0 ? (file.size - loaded) / speedBps : 0,
+      state: shownState,
+      resumedBytes,
     });
   };
+  const setState = (s: HomeUploadState) => { if (state !== s) { state = s; report(lastInFlight); } };
   report(0);
   const ticker = setInterval(() => report(lastInFlight), 1000);
 
@@ -209,18 +407,12 @@ export async function uploadVideoToHomeServer(
       if (received.has(i)) continue;
       const blob = file.slice(i * chunkSize, Math.min(file.size, (i + 1) * chunkSize));
       chunkSize_ = blob.size;
-      for (let attempt = 1; ; attempt++) {
+      await sendWithRetry(() => {
         chunkStart = Date.now();
         lastInFlight = 0;
-        try {
-          await putChunk(`${baseUrl}/api/uploads/${uploadId}/chunks/${i}`, blob, report);
-          break;
-        } catch (e) {
-          if (attempt >= CHUNK_MAX_ATTEMPTS) throw e;
-          report(0);
-          await sleep(1000 * 2 ** (attempt - 1));
-        }
-      }
+        cappedSince = null;
+        return putChunk(`${baseUrl}/api/uploads/${uploadId}/chunks/${i}`, blob, report, signal);
+      }, { signal, onState: s => { if (s !== 'sending') report(0); setState(s); } });
       sentBytes += blob.size;
       sentMs += Date.now() - chunkStart;
       doneBytes += blob.size;
@@ -231,15 +423,25 @@ export async function uploadVideoToHomeServer(
     clearInterval(ticker);
   }
 
-  // 3. サーバー側で結合して登録
-  const { status, data } = await postJson<{ id?: string; error?: string }>(
-    `${baseUrl}/api/uploads/${uploadId}/complete`, {},
-  );
+  // 3. サーバー側で結合して登録（ここも電波が悪くても粘る）
+  const { status, data } = await retryRequest(async () => {
+    let r;
+    try {
+      r = await postJson<{ id?: string; error?: string }>(`${baseUrl}/api/uploads/${uploadId}/complete`, {});
+    } catch {
+      throw new HomeServerApiError('保存の仕上げで通信エラーが発生しました');
+    }
+    // 結合そのものの失敗（500）は繰り返しても直らないので打ち切る。ゲートウェイの一時的な失敗だけ送り直す
+    if (r.status === 502 || r.status === 503 || r.status === 504 || (r.status >= 520 && r.status <= 524)) {
+      throw new HomeServerApiError(`保存の仕上げに失敗しました: HTTP ${r.status}`, r.status);
+    }
+    return r;
+  }, signal);
   if (status < 200 || status >= 300 || !data.id) {
-    throw new HomeServerApiError(`保存の仕上げに失敗しました: ${data.error ?? `HTTP ${status}`}`);
+    throw new HomeServerApiError(`保存の仕上げに失敗しました: ${data.error ?? `HTTP ${status}`}`, status);
   }
   saveResumeId(file, null);
-  onProgress?.({ percent: 100, loaded: file.size, total: file.size, speedBps: 0, etaSec: 0 });
+  onProgress?.({ percent: 100, loaded: file.size, total: file.size, speedBps: 0, etaSec: 0, state: 'sending', resumedBytes });
   return data.id;
 }
 

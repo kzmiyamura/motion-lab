@@ -5,7 +5,10 @@ import {
   getFolderSpec, listVideoJobs, reanalyzeVideo, summarizeVideoJobs, staleReportNote,
   type HomeServerVideo, type HomeServerFolder, type VideoJobSummary,
 } from '../engine/homeServer';
-import { pinnedInOrder, pinnedSinceLabel, shareVideoLink, videoShareUrl } from '../engine/videoLink';
+import {
+  isPersonalPinsStorageEvent, loadPersonalPins, personalPinnedInOrder, pinnedInOrder, pinnedSinceLabel,
+  prunePersonalPins, savePersonalPins, shareVideoLink, togglePersonalPin, videoShareUrl, type PersonalPins,
+} from '../engine/videoLink';
 import { SpecEditorModal } from './SpecEditorModal';
 import { ReportModal } from './ReportModal';
 import styles from './HomeServerLibrary.module.css';
@@ -150,7 +153,7 @@ export function HomeServerLibrary({ onOpenInPlayer }: Props) {
     }
   };
 
-  // ⭐ 今日の練習: 付け外しはサーバー（DB）に持つ。端末をまたいで同じものが見える
+  // ⭐ みんなの練習（旧「今日の練習」）: 付け外しはサーバー（DB）に持つ。端末をまたいで同じものが見える
   const handleTogglePin = async (v: HomeServerVideo) => {
     const next = !v.pinnedAt;
     // 先に画面へ反映（付けた日時は仮に今。サーバーの値は load() で上書き）
@@ -162,6 +165,28 @@ export function HomeServerLibrary({ onOpenInPlayer }: Props) {
       await load(); // 失敗したら実際の状態に戻す
       alert(e instanceof Error ? e.message : '⭐の更新に失敗しました。');
     }
+  };
+
+  // ☆ 自分の練習: この端末の localStorage だけに持つ（サーバーには送らない）。別タブの変更は storage イベントで反映
+  const [personalPins, setPersonalPins] = useState<PersonalPins>(() => loadPersonalPins());
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => { if (isPersonalPinsStorageEvent(e.key)) setPersonalPins(loadPersonalPins()); };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+  // 一覧に無い（削除済みの）動画は掃除する。一覧が空のときは何もしない（取得失敗かもしれない）
+  useEffect(() => {
+    const pruned = prunePersonalPins(personalPins, videos);
+    if (pruned !== personalPins) {
+      setPersonalPins(pruned);
+      savePersonalPins(pruned);
+    }
+  }, [videos, personalPins]);
+  const handleTogglePersonalPin = (v: HomeServerVideo) => {
+    // 別タブで変わっているかもしれないので、保存済みの最新から入れ替える
+    const next = togglePersonalPin(loadPersonalPins(), v.id, new Date().toISOString());
+    setPersonalPins(next);
+    savePersonalPins(next);
   };
 
   // 動画へのリンクを共有（共有シート → 無ければコピー）
@@ -204,11 +229,12 @@ export function HomeServerLibrary({ onOpenInPlayer }: Props) {
   }
 
   const visibleVideos = videos.filter(v => (v.folderId ?? null) === activeFolderId);
-  // 「今日の練習」: フォルダの選択に関係なく、付けた順
+  // 「みんなの練習」⭐ と「自分の練習」☆: フォルダの選択に関係なく、付けた順
   const pinnedVideos = pinnedInOrder(videos);
+  const personalVideos = personalPinnedInOrder(videos, personalPins);
 
-  /** 動画カード 1 枚。showSince=true は「今日の練習」の段（付けた日を小さく出す） */
-  const renderCard = (v: HomeServerVideo, showSince: boolean) => (
+  /** 動画カード 1 枚。since は段の見出し用の「付けた日」（12/5 から）。段の外では空 */
+  const renderCard = (v: HomeServerVideo, since: string) => (
       <div key={v.id} className={styles.card}>
         <button
           className={styles.cardPlayArea}
@@ -231,7 +257,7 @@ export function HomeServerLibrary({ onOpenInPlayer }: Props) {
           </div>
           <div className={styles.info}>
             <p className={styles.title}>{v.title}</p>
-            {showSince && v.pinnedAt && <p className={styles.pinnedSince}>{pinnedSinceLabel(v.pinnedAt)}</p>}
+            {since && <p className={styles.pinnedSince}>{since}</p>}
             {v.status === 'error' && (
               <p className={styles.cardError}>{v.errorMessage ?? '変換に失敗しました'}</p>
             )}
@@ -283,11 +309,19 @@ export function HomeServerLibrary({ onOpenInPlayer }: Props) {
             <button className={styles.cardActionBtn} onClick={() => handleReanalyze(v)} title="この動画を再解析">🔄</button>
           )}
           <button
-            className={`${styles.cardActionBtn} ${v.pinnedAt ? styles.pinBtnOn : ''}`}
+            className={`${styles.cardActionBtn} ${v.pinnedAt ? styles.pinBtnOn : styles.pinBtnOff}`}
             onClick={() => handleTogglePin(v)}
-            title={v.pinnedAt ? '「今日の練習」から外す' : '「今日の練習」に入れる'}
+            title={v.pinnedAt ? '「みんなの練習」から外す（全員から外れます）' : '「みんなの練習」に入れる（全員に見えます）'}
             aria-pressed={!!v.pinnedAt}
-          >{v.pinnedAt ? '⭐' : '☆'}</button>
+            data-testid={`shared-pin-${v.id}`}
+          >⭐</button>
+          <button
+            className={`${styles.cardActionBtn} ${v.id in personalPins ? styles.pinBtnOn : ''}`}
+            onClick={() => handleTogglePersonalPin(v)}
+            title={v.id in personalPins ? '自分の練習から外す' : '自分の練習に入れる'}
+            aria-pressed={v.id in personalPins}
+            data-testid={`personal-pin-${v.id}`}
+          >{v.id in personalPins ? '★' : '☆'}</button>
           {v.status === 'ready' && (
             <button className={styles.cardActionBtn} onClick={() => handleShare(v)} title="この動画へのリンクを共有">🔗</button>
           )}
@@ -306,11 +340,20 @@ export function HomeServerLibrary({ onOpenInPlayer }: Props) {
         </button>
       </div>
 
+      {personalVideos.length > 0 && (
+        <div className={`${styles.pinnedSection} ${styles.personalSection}`} data-testid="personal-section">
+          <h3 className={`${styles.pinnedLabel} ${styles.personalLabel}`}>☆ 自分の練習 <span className={styles.pinnedScope}>この端末だけ</span></h3>
+          <div className={styles.grid}>
+            {personalVideos.map(v => renderCard(v, pinnedSinceLabel(personalPins[v.id])))}
+          </div>
+        </div>
+      )}
+
       {pinnedVideos.length > 0 && (
         <div className={styles.pinnedSection} data-testid="pinned-section">
-          <h3 className={styles.pinnedLabel}>⭐ 今日の練習</h3>
+          <h3 className={styles.pinnedLabel}>⭐ みんなの練習</h3>
           <div className={styles.grid}>
-            {pinnedVideos.map(v => renderCard(v, true))}
+            {pinnedVideos.map(v => renderCard(v, pinnedSinceLabel(v.pinnedAt)))}
           </div>
         </div>
       )}
@@ -357,7 +400,7 @@ export function HomeServerLibrary({ onOpenInPlayer }: Props) {
       )}
 
       <div className={styles.grid}>
-        {visibleVideos.map(v => renderCard(v, false))}
+        {visibleVideos.map(v => renderCard(v, ''))}
       </div>
 
       {toast && <div className={styles.toast} role="status">{toast}</div>}

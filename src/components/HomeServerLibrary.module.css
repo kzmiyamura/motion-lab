@@ -261,6 +261,20 @@
 .pinBtnOn {
   border-color: #c9a227;
 }
+/* ⭐（みんなの練習）が付いていない間は薄くする。☆/★（自分の練習）と見分けるため */
+.pinBtnOff { opacity: 0.4; }
+/* ☆ 自分の練習（この端末だけ）。みんなの練習の金色と区別して青系 */
+.personalSection {
+  border-color: #4a90d9;
+  background: rgba(74, 144, 217, 0.08);
+}
+.personalLabel { color: #7db4ee; }
+.pinnedScope {
+  font-size: 0.6rem;
+  font-weight: 400;
+  margin-left: 0.4rem;
+  opacity: 0.8;
+}
 .cardActions { flex-wrap: wrap; }
 /* フォルダ選択は 1 段目に幅いっぱいで置き、ボタンは 2 段目以降に折り返す（狭いカードで選択欄が潰れて読めなかったため） */
 .cardActions .moveSelect {

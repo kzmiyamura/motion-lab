@@ -388,25 +388,94 @@ describe('FlipView', () => {
     expect(screen.getByTestId('flip-page')).toHaveTextContent('1 / 3');
   });
 
-  it('下の「次 ›」「‹ 前」ボタンを押す（タップ: pointerdown → pointerup → click）と、ページが替わる', async () => {
-    const onIndex = vi.fn();
-    render(<FlipView sheet={sheetData()} frames={new Map()} framesIndex={INDEX} onIndexChange={onIndex} />);
-    const tap = async (name: RegExp) => {
-      const btn = screen.getByRole('button', { name });
-      fireEvent.pointerDown(btn, { pointerId: 3, pointerType: 'touch', button: 0, clientX: 300, clientY: 800 });
-      fireEvent.pointerUp(btn, { pointerId: 3, pointerType: 'touch', button: 0, clientX: 300, clientY: 800 });
-      fireEvent.click(btn);
-      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+  describe('下の「次 ›」「‹ 前」ボタン（useTapActivate）', () => {
+    const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    const touch = (btn: HTMLElement, o: { dx?: number; type?: string } = {}) => {
+      const type = o.type ?? 'touch';
+      fireEvent.pointerDown(btn, { pointerId: 3, pointerType: type, button: 0, clientX: 300, clientY: 800 });
+      fireEvent.pointerUp(btn, { pointerId: 3, pointerType: type, button: 0, clientX: 300 + (o.dx ?? 0), clientY: 800 });
     };
-    await tap(/次の技: #2/);
-    expect(screen.getByTestId('flip-page')).toHaveTextContent('2 / 3');
-    expect(onIndex).toHaveBeenLastCalledWith(1);
-    await tap(/次の技: #3/);
-    expect(screen.getByTestId('flip-page')).toHaveTextContent('3 / 3');
-    await tap(/前の技: #2/);
-    expect(screen.getByTestId('flip-page')).toHaveTextContent('2 / 3');
-    await tap(/前の技: #1/);
-    expect(screen.getByTestId('flip-page')).toHaveTextContent('1 / 3');
+    const page = () => screen.getByTestId('flip-page');
+    const mount = (onIndexChange = vi.fn()) => render(<FlipView sheet={sheetData()} frames={new Map()} framesIndex={INDEX} onIndexChange={onIndexChange} />);
+
+    it('指のタップは pointerup の時点で進む（click を待たない。iOS が click を出さなくても動く）', async () => {
+      const onIndex = vi.fn();
+      mount(onIndex);
+      touch(screen.getByRole('button', { name: /次の技: #2/ }));
+      await settle();
+      expect(page()).toHaveTextContent('2 / 3');
+      expect(onIndex).toHaveBeenLastCalledWith(1);
+      touch(screen.getByRole('button', { name: /次の技: #3/ }));
+      await settle();
+      expect(page()).toHaveTextContent('3 / 3');
+      touch(screen.getByRole('button', { name: /前の技: #2/ }));
+      await settle();
+      expect(page()).toHaveTextContent('2 / 3');
+    });
+
+    it('pointerup の後に click が来ても二重には進まない', async () => {
+      mount();
+      const btn = screen.getByRole('button', { name: /次の技: #2/ });
+      touch(btn);
+      fireEvent.click(btn, { detail: 1 });
+      await settle();
+      expect(page()).toHaveTextContent('2 / 3');
+    });
+
+    it('マウスは click で 1 回だけ進む（pointerup では動かさない）', async () => {
+      mount();
+      const btn = screen.getByRole('button', { name: /次の技: #2/ });
+      touch(btn, { type: 'mouse' });
+      await settle();
+      expect(page()).toHaveTextContent('1 / 3');
+      fireEvent.click(btn, { detail: 1 });
+      await settle();
+      expect(page()).toHaveTextContent('2 / 3');
+    });
+
+    it('キーボード（Enter / Space = click.detail 0）で進む', async () => {
+      mount();
+      fireEvent.click(screen.getByRole('button', { name: /次の技: #2/ }), { detail: 0 });
+      await settle();
+      expect(page()).toHaveTextContent('2 / 3');
+    });
+
+    it('指が 10px より動いたらタップではない（pointerup では動かさない）', async () => {
+      mount();
+      touch(screen.getByRole('button', { name: /次の技: #2/ }), { dx: 40 });
+      await settle();
+      expect(page()).toHaveTextContent('1 / 3');
+    });
+
+    it('別の要素で押して離したときは動かさない', async () => {
+      mount();
+      fireEvent.pointerDown(screen.getByRole('button', { name: /次の技: #2/ }), { pointerId: 3, pointerType: 'touch', button: 0, clientX: 300, clientY: 800 });
+      fireEvent.pointerUp(page(), { pointerId: 3, pointerType: 'touch', button: 0, clientX: 300, clientY: 800 });
+      await settle();
+      expect(page()).toHaveTextContent('1 / 3');
+    });
+
+    it('端では押せない（最初の「前」・最後の「次」は disabled）', () => {
+      mount();
+      expect(screen.getByRole('button', { name: '前の技なし' })).toBeDisabled();
+      touch(screen.getByRole('button', { name: '前の技なし' }));
+      expect(page()).toHaveTextContent('1 / 3');
+    });
+
+    it('上のバー・パラパラの速さ・Aa も、指のタップで動く', async () => {
+      const onList = vi.fn();
+      render(<FlipView sheet={sheetData()} frames={new Map()} framesIndex={INDEX} onList={onList} />);
+      touch(screen.getByRole('button', { name: '一覧' }));
+      expect(onList).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: '一覧' }), { detail: 1 });   // 続く click は捨てる
+      expect(onList).toHaveBeenCalledTimes(1);
+      touch(screen.getByRole('button', { name: '0.5×' }));
+      expect(screen.getByRole('button', { name: '0.5×' })).toHaveAttribute('aria-pressed', 'true');
+      const aa = screen.getByRole('button', { name: 'Aa' });
+      const before = aa.getAttribute('aria-pressed');
+      touch(aa);
+      expect(aa.getAttribute('aria-pressed')).not.toBe(before);
+    });
   });
 
   it('指で左へ払うと次、右へ払うと前。少しだけなら戻る', async () => {

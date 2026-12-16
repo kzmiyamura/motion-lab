@@ -1,4 +1,5 @@
 import { countText, spiralGeometry, type Caption, type SpiralInfo } from '../engine/caption';
+import { useTapActivate } from '../hooks/useTapActivate';
 import styles from './MoveCaption.module.css';
 
 /** ターン中の渦巻き矢印（SVG）。向きは矢じりの向きで分かる（文字の説明は上の列に出す） */
@@ -44,9 +45,11 @@ export function MoveCaption({ caption, testId = 'flip-caption' }: { caption: Cap
 
 /** 「Aa」文字の表示/非表示ボタン */
 export function CaptionToggle({ on, onChange, className }: { on: boolean; onChange: (on: boolean) => void; className?: string }) {
+  const tap = useTapActivate();
+  const p = tap(() => onChange(!on));
   return (
     <button type="button" className={className} aria-pressed={on} title={on ? '解説の文字を隠す' : '解説の文字を出す'}
-      onClick={e => { e.stopPropagation(); onChange(!on); }}>
+      {...p} onClick={e => { e.stopPropagation(); p.onClick(e); }}>
       Aa
     </button>
   );

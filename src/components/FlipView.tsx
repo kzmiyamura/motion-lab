@@ -12,6 +12,7 @@ import { MoveCaption, CaptionToggle } from './MoveCaption';
 import { flipCaption, loadCaptionsOn, saveCaptionsOn } from '../engine/caption';
 import { FlowList } from './FlowList';
 import { useWideScreen } from '../hooks/useWideScreen';
+import { useTapActivate } from '../hooks/useTapActivate';
 import sheetStyles from './ChoreoSheet.module.css';
 import styles from './FlipView.module.css';
 
@@ -115,6 +116,7 @@ type FlipbookProps = {
 };
 
 function Flipbook({ row, source, beatSec, speed, onSpeed, clicks, onClicks, timeline, playing, onPlaying, captionsOn, onCaptions }: FlipbookProps) {
+  const tap = useTapActivate();
   const strip = useStripFrames(source);
   const frames: FlipFrame[] = useMemo(() => {
     if (!source) return [];
@@ -254,7 +256,7 @@ function Flipbook({ row, source, beatSec, speed, onSpeed, clicks, onClicks, time
       <div className={styles.controls} onClick={e => e.stopPropagation()}>
         {!playing && frames.length > 1 ? (
           <div className={styles.scrub}>
-            <button type="button" className={styles.ctl} aria-label="前のコマ" onClick={() => seekFrame(idx - 1)} disabled={idx <= 0}>◀</button>
+            <button type="button" className={styles.ctl} aria-label="前のコマ" {...tap(() => seekFrame(idx - 1))} disabled={idx <= 0}>◀</button>
             <input
               type="range"
               min={0}
@@ -265,13 +267,13 @@ function Flipbook({ row, source, beatSec, speed, onSpeed, clicks, onClicks, time
               data-testid="flip-scrubber"
               onChange={e => seekFrame(Number(e.target.value))}
             />
-            <button type="button" className={styles.ctl} aria-label="次のコマ" onClick={() => seekFrame(idx + 1)} disabled={idx >= frames.length - 1}>▶</button>
+            <button type="button" className={styles.ctl} aria-label="次のコマ" {...tap(() => seekFrame(idx + 1))} disabled={idx >= frames.length - 1}>▶</button>
           </div>
         ) : <span className={styles.hint}>{frames.length > 1 ? 'タップで一時停止' : ''}</span>}
         <div className={styles.seg} role="group" aria-label="速さ">
           {FLIP_SPEEDS.map(s => (
             <button key={s} type="button" aria-pressed={speed === s}
-              className={`${styles.segBtn} ${speed === s ? styles.segOn : ''}`} onClick={() => onSpeed(s)}>
+              className={`${styles.segBtn} ${speed === s ? styles.segOn : ''}`} {...tap(() => onSpeed(s))}>
               {s === 1 ? '1×' : `${s}×`}
             </button>
           ))}
@@ -281,7 +283,7 @@ function Flipbook({ row, source, beatSec, speed, onSpeed, clicks, onClicks, time
         {timeline && (
           <button type="button" aria-pressed={clicks} title="カウントのクリック"
             className={`${styles.ctl} ${clicks ? styles.ctlOn : ''}`}
-            onClick={() => { practiceAudio.unlock(); onClicks(!clicks); }}>
+            {...tap(() => { practiceAudio.unlock(); onClicks(!clicks); })}>
             {clicks ? '🔊' : '🔈'}
           </button>
         )}
@@ -431,12 +433,13 @@ function SwipePages({ rows, page, onPage, goRef }: SwipeProps) {
 
 /** 一覧の上に出す「めくり / 一覧」の切り替え */
 export function ReportViewToggle({ view, onChange }: { view: 'flip' | 'list'; onChange: (v: 'flip' | 'list') => void }) {
+  const tap = useTapActivate();
   return (
     <div className={`${styles.seg} ${styles.viewToggle}`} role="group" aria-label="表示">
       <button type="button" className={`${styles.segBtn} ${view === 'flip' ? styles.segOn : ''}`}
-        aria-pressed={view === 'flip'} onClick={() => onChange('flip')}>めくり</button>
+        aria-pressed={view === 'flip'} {...tap(() => onChange('flip'))}>めくり</button>
       <button type="button" className={`${styles.segBtn} ${view === 'list' ? styles.segOn : ''}`}
-        aria-pressed={view === 'list'} onClick={() => onChange('list')}>一覧</button>
+        aria-pressed={view === 'list'} {...tap(() => onChange('list'))}>一覧</button>
     </div>
   );
 }
@@ -457,6 +460,7 @@ export function FlipView({
   const [captionsOn, setCaptionsOn] = useState(loadCaptionsOn);
   const [playing, setPlaying] = useState(() => !prefersReducedMotion());
   const goRef = useRef<((step: -1 | 1) => void) | null>(null);
+  const tap = useTapActivate();
 
   const sources = useMemo(() => {
     if (framesIndex) {
@@ -539,7 +543,7 @@ export function FlipView({
         <div className={styles.flowSheet} role="dialog" aria-label="技の流れ" data-testid="flow-sheet">
           <div className={styles.flowSheetHead}>
             <span>技の流れ</span>
-            <button type="button" className={styles.flowClose} aria-label="流れを閉じる" onClick={() => setFlowOpen(false)}>✕</button>
+            <button type="button" className={styles.flowClose} aria-label="流れを閉じる" {...tap(() => setFlowOpen(false))}>✕</button>
           </div>
           <div className={styles.flowSheetBody}>
             <FlowList rows={rows} frames={frames} currentIndex={row.index} onPick={pickFlow} layout="list" heading={false} />
@@ -564,22 +568,22 @@ export function FlipView({
         <div className={styles.bar}>
           <div className={styles.seg} role="group" aria-label="表示">
             <button type="button" className={`${styles.segBtn} ${styles.segOn}`} aria-pressed="true">めくり</button>
-            <button type="button" className={styles.segBtn} aria-pressed="false" onClick={onList}>一覧</button>
+            <button type="button" className={styles.segBtn} aria-pressed="false" {...tap(() => onList?.())}>一覧</button>
           </div>
-          {!wide && <button type="button" className={styles.flowBtn} aria-expanded={flowOpen} onClick={() => setFlowOpen(v => !v)}>流れ</button>}
+          {!wide && <button type="button" className={styles.flowBtn} aria-expanded={flowOpen} {...tap(() => setFlowOpen(v => !v))}>流れ</button>}
           {title && <span className={styles.title}>{title}</span>}
-          {onClose && <button type="button" className={styles.close} aria-label="閉じる" onClick={onClose}>✕</button>}
+          {onClose && <button type="button" className={styles.close} aria-label="閉じる" {...tap(onClose)}>✕</button>}
         </div>
       </div>
       <div className={styles.bottom}>
         <SwipePages rows={rows} page={page} onPage={changePage} goRef={goRef} />
         <nav className={styles.nav} aria-label="技の移動">
-          <button type="button" className={styles.navBtn} disabled={!prev} onClick={() => goRef.current?.(-1)}
+          <button type="button" className={styles.navBtn} disabled={!prev} {...tap(() => goRef.current?.(-1))}
             aria-label={prev ? `前の技: #${prev.no} ${prev.name}` : '前の技なし'}>
             {prev && <><span aria-hidden="true">‹</span><span className={styles.navName}><span className={styles.navTag}>前</span>{prev.name}</span></>}
           </button>
           <span className={styles.pageNo} data-testid="flip-page">{pageLabel(page, n)}<span className={styles.pageUnit}> 技</span></span>
-          <button type="button" className={`${styles.navBtn} ${styles.navNext}`} disabled={!next} onClick={() => goRef.current?.(1)}
+          <button type="button" className={`${styles.navBtn} ${styles.navNext}`} disabled={!next} {...tap(() => goRef.current?.(1))}
             aria-label={next ? `次の技: #${next.no} ${next.name}` : '次の技なし'}>
             {next && <><span className={styles.navName}><span className={styles.navTag}>次</span>{next.name}</span><span aria-hidden="true">›</span></>}
           </button>

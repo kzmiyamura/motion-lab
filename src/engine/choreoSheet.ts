@@ -1,3 +1,4 @@
+import { effectiveSides } from './noPass';
 import { MOVE_LABEL, type RoutineHold, type RoutineMove, type RoutineMoveId } from './routineClip';
 
 /**
@@ -176,6 +177,8 @@ export type MoveSides = { followerStart?: 'left' | 'right' | null; followerEnd?:
 
 /** 上から見た図の材料 */
 export type MoveDiagramData = {
+  /** 技の id（MoveDiagram が NO_PASS_MOVES で通過の描き方を決める）。古いデータには無い */
+  move?: string;
   /** 女性の画面上の位置（始まり・終わり）。分からなければ null（図は女＝右で描く） */
   followerStart: 'left' | 'right' | null;
   followerEnd: 'left' | 'right' | null;
@@ -193,7 +196,8 @@ function sideOf(v: unknown): 'left' | 'right' | null {
 
 /** 行の図。パスも回転も立ち位置も無い技（ベーシック・シャイン等）は null */
 export function diagramFor(m: RoutineMove & { sides?: MoveSides | null }): MoveDiagramData | null {
-  const sides = m.sides ?? null;
+  // 女性が反対側へ抜けない技（ベーシック等）は、CV の立ち位置が入れ替わって見えても通過を描かない
+  const sides = effectiveSides(m.move, m.sides ?? null) ?? null;
   const fs = sideOf(sides?.followerStart), fe = sideOf(sides?.followerEnd);
   const t = m.turn as TurnLike | null | undefined;
   const pass = m.passSide === 'left' || m.passSide === 'right' || m.passSide === 'return' ? m.passSide : null;
@@ -208,7 +212,7 @@ export function diagramFor(m: RoutineMove & { sides?: MoveSides | null }): MoveD
   const oneHand = (h?: RoutineHold | null) => (h === 'LR' || h === 'RR' || h === 'RL' || h === 'LL' ? h : null);
   const parts = [passLabel(pass, sides), turnLabel(t, m.holdStart, m.holdEnd)].filter(Boolean);
   return {
-    followerStart: fs, followerEnd: fe, pass, turn,
+    move: String(m.move ?? ''), followerStart: fs, followerEnd: fe, pass, turn,
     hold: oneHand(m.holdStart) ?? oneHand(m.holdEnd),
     caption: parts.join(' ／ '),
   };
@@ -317,7 +321,8 @@ export function parseChoreoSheet(resultJson: string | null): ChoreoSheetData | n
   moves.forEach((raw, index) => {
     if (!raw || typeof raw !== 'object') return;
     const m = raw as RoutineMove & { steps?: unknown; sides?: MoveSides | null };
-    const fs = sideOf(m.sides?.followerStart), fe = sideOf(m.sides?.followerEnd);
+    const sidesEff = effectiveSides(m.move, m.sides);   // 抜けない技は終わりの側 = 始まりの側
+    const fs = sideOf(sidesEff?.followerStart), fe = sideOf(sidesEff?.followerEnd);
     if (fs) followerSide = fs;
     const startPos = startPosLabel(followerSide);
     // 終わりの側: 見えていればそれ、無ければ通過する技（CBL 系・男の左右を通る）なら反対側へ
@@ -354,7 +359,7 @@ export function parseChoreoSheet(resultJson: string | null): ChoreoSheetData | n
       hold: holdLabel(m.holdStart, m.holdEnd),
       turn: turnLabel(m.turn, m.holdStart, m.holdEnd),
       leaderTurn: leaderTurnLabel(m.leaderTurn),
-      pass: passLabel(m.passSide, m.sides),
+      pass: passLabel(m.passSide, sidesEff),
       uncertain: isUncertain(m, rawName),
       diagram: diagramFor(m),
     });

@@ -203,7 +203,7 @@ describe('seen vs inferred', () => {
 
   it('a pass known only from the move type or the screen sides is inferred; a missing direction shows 向き?', () => {
     expect(partChips(mv({ move: 'cbl' }))[0]).toEqual({ part: 'pass', label: '反対側へ', prov: 'inferred' });
-    expect(partChips(mv({ move: 'shine', sides: { followerStart: 'left', followerEnd: 'right' } }))[0].prov).toBe('inferred');
+    expect(partChips(mv({ move: 'other', sides: { followerStart: 'left', followerEnd: 'right' } }))[0].prov).toBe('inferred');
     expect(partChips(mv({ move: 'leader_turn', turn: { by: 'leader', rotations: 1 } }))[0]).toEqual({ part: 'dir', label: '男 向き?', prov: 'inferred' });
   });
 

@@ -388,6 +388,27 @@ describe('FlipView', () => {
     expect(screen.getByTestId('flip-page')).toHaveTextContent('1 / 3');
   });
 
+  it('下の「次 ›」「‹ 前」ボタンを押す（タップ: pointerdown → pointerup → click）と、ページが替わる', async () => {
+    const onIndex = vi.fn();
+    render(<FlipView sheet={sheetData()} frames={new Map()} framesIndex={INDEX} onIndexChange={onIndex} />);
+    const tap = async (name: RegExp) => {
+      const btn = screen.getByRole('button', { name });
+      fireEvent.pointerDown(btn, { pointerId: 3, pointerType: 'touch', button: 0, clientX: 300, clientY: 800 });
+      fireEvent.pointerUp(btn, { pointerId: 3, pointerType: 'touch', button: 0, clientX: 300, clientY: 800 });
+      fireEvent.click(btn);
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    };
+    await tap(/次の技: #2/);
+    expect(screen.getByTestId('flip-page')).toHaveTextContent('2 / 3');
+    expect(onIndex).toHaveBeenLastCalledWith(1);
+    await tap(/次の技: #3/);
+    expect(screen.getByTestId('flip-page')).toHaveTextContent('3 / 3');
+    await tap(/前の技: #2/);
+    expect(screen.getByTestId('flip-page')).toHaveTextContent('2 / 3');
+    await tap(/前の技: #1/);
+    expect(screen.getByTestId('flip-page')).toHaveTextContent('1 / 3');
+  });
+
   it('指で左へ払うと次、右へ払うと前。少しだけなら戻る', async () => {
     render(<FlipView sheet={sheetData()} frames={new Map()} framesIndex={INDEX} initialIndex={1} />);
     expect(screen.getByTestId('flip-page')).toHaveTextContent('2 / 3');

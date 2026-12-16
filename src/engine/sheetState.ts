@@ -1,3 +1,4 @@
+import { effectiveSides, sidesConflictWithMove } from './noPass';
 import type { RoutineHold, RoutineMove } from './routineClip';
 
 /**
@@ -153,7 +154,9 @@ type PassInfo = {
 };
 
 function passInfo(m: MoveIn): PassInfo {
-  const fs = side(m.sides?.followerStart), fe = side(m.sides?.followerEnd);
+  // 女性が反対側へ抜けない技（NO_PASS_MOVES）は、CV の立ち位置が入れ替わって見えても通過にしない
+  const sd = effectiveSides(m.move, m.sides);
+  const fs = side(sd?.followerStart), fe = side(sd?.followerEnd);
   const ps = m.passSide;
   const typed = CBL_MOVES.has(m.move);
   const hasPass = ps === 'left' || ps === 'right' || ps === 'return' || typed || (!!fs && !!fe && fs !== fe);
@@ -277,7 +280,15 @@ export function buildCardStates(moves: unknown[]): (CardState | null)[] {
       c.holdProv = 'inferred';
     }
 
-    const pe = prev ? side(prev.sides?.followerEnd) : null, ns = side(m.sides?.followerStart);
+    // 技名と CV の立ち位置の食い違いは残す（技名か CV のどちらかが怪しい印）。通過としては数えない
+    if (sidesConflictWithMove(m.move, m.sides)) {
+      const a = side(m.sides?.followerStart), b = side(m.sides?.followerEnd);
+      warnings.push({
+        kind: 'side', label: '立ち位置が食い違う（CV）',
+        detail: `「${typeof m.name === 'string' && m.name ? m.name : m.move}」は女が反対側へ抜けない技なのに、CV では女が画面${a === 'left' ? '左' : '右'}→${b === 'left' ? '左' : '右'}。技名か CV のどちらかが違う可能性`,
+      });
+    }
+    const pe = prev ? side(effectiveSides(prev.move, prev.sides)?.followerEnd) : null, ns = side(m.sides?.followerStart);
     if (pe && ns && pe !== ns) {
       warnings.push({ kind: 'side', label: '立ち位置が飛ぶ', detail: `前の終わり 女は画面${pe === 'left' ? '左' : '右'} → 始まり 画面${ns === 'left' ? '左' : '右'}` });
     }

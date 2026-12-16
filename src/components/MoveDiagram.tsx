@@ -1,6 +1,7 @@
 import { useId } from 'react';
 import type { MoveDiagramData } from '../engine/choreoSheet';
 import { fmtRotations } from '../engine/choreoSheet';
+import { NO_PASS_MOVES } from '../engine/noPass';
 import styles from './ChoreoSheet.module.css';
 
 /**
@@ -43,8 +44,10 @@ function Person({ x, label, color, ghost }: { x: number; label: string; color: s
 export function MoveDiagram({ data }: { data: MoveDiagramData }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const pinkHead = `mdp${uid}`, blueHead = `mdb${uid}`;
+  // 女性が反対側へ抜けない技（NO_PASS_MOVES）は、立ち位置が食い違っても通過の矢印を描かない
+  const noPass = !!data.move && NO_PASS_MOVES.has(data.move);
   const passes = data.pass === 'left' || data.pass === 'right'
-    || (!!data.followerStart && !!data.followerEnd && data.followerStart !== data.followerEnd);
+    || (!noPass && !!data.followerStart && !!data.followerEnd && data.followerStart !== data.followerEnd);
   // 立ち位置が分からなければ 女＝右 で描く（パスがあれば終わりは反対側）
   const ws = data.followerStart ?? (data.followerEnd && passes ? other(data.followerEnd) : 'right');
   const we = passes ? other(ws) : ws;

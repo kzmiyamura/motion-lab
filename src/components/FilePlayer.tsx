@@ -1638,10 +1638,17 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
                       </ol>
                       <button
                         className={styles.confirmNo}
-                        onClick={() => { savePhotoSetupDone(true); setPhotoHelpOpen(false); }}
+                        onClick={() => {
+                          savePhotoSetupDone(true);
+                          setPhotoHelpOpen(false);
+                          window.location.href = buildShortcutUrl(window.location.href);
+                        }}
                       >
-                        設定済み（案内をたたむ）
+                        作った → iPhone から消す
                       </button>
+                      <p style={{ margin: '0.3rem 0 0', fontSize: '0.7rem', opacity: 0.8 }}>
+                        まだ作っていない場合は上の手順で先に作ってください。
+                      </p>
                     </div>
                   )}
                 </div>

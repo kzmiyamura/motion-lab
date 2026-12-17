@@ -172,7 +172,7 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
   const [pendingUpload, setPendingUpload] = useState<PendingUpload | null>(() => loadPendingUpload());
   const [homeUploadError, setHomeUploadError] = useState('');
   /** ThinkCentre 保存完了後の「端末内コピーを消すか」確認の状態 */
-  type LocalCopyPrompt = 'ask' | 'deleted' | 'kept' | null;
+  type LocalCopyPrompt = 'deleted' | null;
   const [localCopyPrompt, setLocalCopyPrompt] = useState<LocalCopyPrompt>(null);
   /** 端末内のコピーから作った動画が再生できなくなったときの案内（真っ黒のまま無言にしない） */
   const [localPlayError, setLocalPlayError] = useState('');
@@ -1051,8 +1051,21 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
       setPendingUpload(null);
       setHomeUploadStatus('done');
       setHomeUploadDoneAt(Date.now());
-      // 端末内コピーがあれば、消すかどうかを聞く
-      setLocalCopyPrompt(storedFileIdRef.current != null ? 'ask' : null);
+      // 端末内コピーは途中再開のための一時物。サーバー受信が確定したので、聞かずに消す
+      // （iOS では再生中の動画が真っ黒になることがあるが、その場合は再生エラーの案内が出る）
+      const tmpId = storedFileIdRef.current;
+      if (tmpId != null) {
+        try {
+          await deleteFile(tmpId);
+          storedFileIdRef.current = null;
+          setLocalCopyPrompt('deleted');
+          setStoredFiles(await listFiles().catch(() => []));
+        } catch {
+          setLocalCopyPrompt(null);
+        }
+      } else {
+        setLocalCopyPrompt(null);
+      }
     } catch (e) {
       if (e instanceof Error && e.name === 'AbortError') {
         // ユーザーが止めた: エラーにしない。受信済みの分は残り、もう一度押せば続きから送る
@@ -1075,23 +1088,6 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
     void handleHomeServerUpload();
   };
   const pendingStored = pendingUpload ? storedFiles.find(f => f.id === pendingUpload.storedId) : undefined;
-
-  /**
-   * ThinkCentre 保存後、アプリ内（IndexedDB）の端末内コピーを今すぐ削除する。
-   * iOS では再生中の動画が真っ黒になることがあるが、消す操作を優先する（その場合は再生エラーの案内が出る）。
-   */
-  const handleDeleteLocalCopy = async () => {
-    const id = storedFileIdRef.current;
-    if (id == null) return;
-    try {
-      await deleteFile(id);
-      storedFileIdRef.current = null;
-      setStoredFiles(await listFiles().catch(() => []));
-      setLocalCopyPrompt('deleted');
-    } catch {
-      setLocalCopyPrompt('ask');
-    }
-  };
 
   // ── ミニコントロール（よく使うものだけ。状態・処理はフルと同じものを使う。見た目と操作の受け口は共通部品 MiniControlBar） ──
   const onAbLoopTap = () => {
@@ -1605,40 +1601,24 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
           ) : homeUploadStatus === 'done' ? (
             <div className={styles.uploadDoneWrap}>
               <p className={styles.uploadSuccess}>
-                ✅ ThinkCentre に保存しました。変換が完了すると Home タブから再生できます。
+                ✅ ThinkCentre に保存しました。{localCopyPrompt === 'deleted' ? 'アプリ内の一時コピーは消しました。' : ''}変換が完了すると Home タブから再生できます。
               </p>
-              {localCopyPrompt === 'ask' && (
-                <div className={styles.confirmBox}>
-                  <p className={styles.confirmText}>
-                    アプリ内に保存した動画（{fmtBytes(sourceFileRef.current.size)}）を消しますか？
-                  </p>
-                  <div className={styles.confirmBtns}>
-                    <button
-                      className={styles.confirmYes}
-                      onClick={handleDeleteLocalCopy}
-                    >
-                      Yes
-                    </button>
-                    <button
-                      className={styles.confirmNo}
-                      onClick={() => setLocalCopyPrompt('kept')}
-                    >
-                      No
-                    </button>
-                  </div>
-                </div>
-              )}
-              {localCopyPrompt === 'deleted' && (
-                <p className={styles.confirmResult}>🗑 アプリ内の動画を消しました。</p>
+              {!shouldShowPhotoDelete({ isIos: IS_IOS_DEVICE, uploadDone: true }) && (
+                <p className={styles.confirmResult}>この端末の元動画はアプリからは消せません。</p>
               )}
               {shouldShowPhotoDelete({ isIos: IS_IOS_DEVICE, uploadDone: true }) && (
                 <div className={styles.confirmBox}>
                   <div className={styles.confirmBtns}>
                     <button
                       className={styles.confirmYes}
-                      onClick={() => { window.location.href = buildShortcutUrl(window.location.href); }}
+                      style={{ fontSize: '1.05rem', padding: '0.8rem 0' }}
+                      onClick={() => {
+                        // 未設定ならショートカットが無いので、先に手順を見せる（設定したらもう一度押す）
+                        if (!loadPhotoSetupDone()) { setPhotoHelpOpen(true); return; }
+                        window.location.href = buildShortcutUrl(window.location.href);
+                      }}
                     >
-                      📷 写真アプリの元動画を消す
+                      🗑 iPhone から消す（写真アプリ）
                     </button>
                     <button
                       className={styles.confirmNo}

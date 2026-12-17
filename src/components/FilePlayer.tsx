@@ -13,7 +13,7 @@ import { listMediaFiles, fetchFileBlob, findOrCreateFolder, uploadFileResumable,
 import { uploadVideoToHomeServer, type HomeUploadStats } from '../engine/homeServer';
 import { clearPendingUpload, loadPendingUpload, savePendingUpload, type PendingUpload } from '../engine/pendingUpload';
 import { saveFile, listFiles, deleteFile, type StoredFile } from '../engine/localFileStore';
-import { cancelLocalDelete, flushLocalDeletes, scheduleLocalDelete } from '../engine/deferredLocalDelete';
+import { flushLocalDeletes } from '../engine/deferredLocalDelete';
 import {
   PHOTO_NOTE, PHOTO_SETUP_STEPS, PHOTO_STALE_NOTE, buildShortcutUrl, isIosUserAgent, isPhotoTargetStale,
   loadPhotoSetupDone, savePhotoSetupDone, shouldShowPhotoDelete,
@@ -172,7 +172,7 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
   const [pendingUpload, setPendingUpload] = useState<PendingUpload | null>(() => loadPendingUpload());
   const [homeUploadError, setHomeUploadError] = useState('');
   /** ThinkCentre 保存完了後の「端末内コピーを消すか」確認の状態 */
-  type LocalCopyPrompt = 'ask' | 'scheduled' | 'kept' | null;
+  type LocalCopyPrompt = 'deleted' | null;
   const [localCopyPrompt, setLocalCopyPrompt] = useState<LocalCopyPrompt>(null);
   /** 端末内のコピーから作った動画が再生できなくなったときの案内（真っ黒のまま無言にしない） */
   const [localPlayError, setLocalPlayError] = useState('');
@@ -380,7 +380,7 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
   // Sync BPM slider from external changes
   useEffect(() => { setSliderBpm(bpm); }, [bpm]);
 
-  // Load IndexedDB file list on mount（前回予約した「アプリ内の動画を消す」を先に実行する）
+  // Load IndexedDB file list on mount（旧版が残した削除予約があれば、先に 1 回だけ消化する。新規の予約はしない）
   useEffect(() => {
     flushLocalDeletes(deleteFile, null)
       .catch(() => [])
@@ -389,12 +389,9 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
       .catch(() => {});
   }, []);
 
-  // Cleanup blob URL on unmount（画面を離れたら、予約した削除を実行する）
+  // Cleanup blob URL on unmount
   useEffect(() => {
-    return () => {
-      if (prevBlobUrl.current) URL.revokeObjectURL(prevBlobUrl.current);
-      void flushLocalDeletes(deleteFile, null);
-    };
+    return () => { if (prevBlobUrl.current) URL.revokeObjectURL(prevBlobUrl.current); };
   }, []);
 
   // Sync volume/mute to media element
@@ -451,10 +448,6 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
     if (prevBlobUrl.current) URL.revokeObjectURL(prevBlobUrl.current);
     prevBlobUrl.current = url;
     storedFileIdRef.current = null;
-    // 前の動画を閉じた: 予約していた「アプリ内の動画を消す」をここで実行する
-    void flushLocalDeletes(deleteFile, null).then(done => {
-      if (done.length > 0) listFiles().then(setStoredFiles).catch(() => {});
-    });
     setHomeUploadStatus('idle');
     setLocalCopyPrompt(null);
     setLocalPlayError('');
@@ -484,9 +477,6 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
     setUploadStatus('idle');
     setHomeUploadStatus('idle');
     setLocalPlayError('');
-    void flushLocalDeletes(deleteFile, null).then(done => {
-      if (done.length > 0) listFiles().then(setStoredFiles).catch(() => {});
-    });
     setThinkCentreVideoId(id);
     setSource({ name, url: hlsUrl, isVideo: true, isHls: true });
     setBaseBpm(bpm);
@@ -653,7 +643,6 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
     const url = URL.createObjectURL(sf.blob);
     sourceFileRef.current = new File([sf.blob], sf.name, { type: sf.mimeType });
     setUploadStatus('idle');
-    cancelLocalDelete(sf.id);   // もう一度開いたコピーは、予約済みでも消さない
     openFileSource(sf.name, url, sf.mimeType);
     storedFileIdRef.current = sf.id;
   };
@@ -661,7 +650,6 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
   const handleStoredFileDelete = async (id: number, e: React.MouseEvent) => {
     e.stopPropagation();
     await deleteFile(id).catch(() => {});
-    cancelLocalDelete(id);
     if (storedFileIdRef.current === id) {
       storedFileIdRef.current = null;
       setLocalCopyPrompt(null);
@@ -1063,8 +1051,21 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
       setPendingUpload(null);
       setHomeUploadStatus('done');
       setHomeUploadDoneAt(Date.now());
-      // 端末内コピーがあれば、消すかどうかを聞く
-      setLocalCopyPrompt(storedFileIdRef.current != null ? 'ask' : null);
+      // 端末内コピーは途中再開のための一時物。サーバー受信が確定したので、聞かずに消す
+      // （iOS では再生中の動画が真っ黒になることがあるが、その場合は再生エラーの案内が出る）
+      const tmpId = storedFileIdRef.current;
+      if (tmpId != null) {
+        try {
+          await deleteFile(tmpId);
+          storedFileIdRef.current = null;
+          setLocalCopyPrompt('deleted');
+          setStoredFiles(await listFiles().catch(() => []));
+        } catch {
+          setLocalCopyPrompt(null);
+        }
+      } else {
+        setLocalCopyPrompt(null);
+      }
     } catch (e) {
       if (e instanceof Error && e.name === 'AbortError') {
         // ユーザーが止めた: エラーにしない。受信済みの分は残り、もう一度押せば続きから送る
@@ -1087,23 +1088,6 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
     void handleHomeServerUpload();
   };
   const pendingStored = pendingUpload ? storedFiles.find(f => f.id === pendingUpload.storedId) : undefined;
-
-  /**
-   * ThinkCentre 保存後、アプリ内（IndexedDB）の端末内コピーの削除を「予約」する。
-   * 再生中の blob URL は IndexedDB の Blob が裏にあり、その場で消すと iOS では動画が真っ黒になる。
-   * 実際の削除は、この動画を閉じたとき（別の動画を開く・画面を離れる）か次回起動時。
-   */
-  const handleDeleteLocalCopy = () => {
-    const id = storedFileIdRef.current;
-    if (id == null) return;
-    scheduleLocalDelete(id);
-    setLocalCopyPrompt('scheduled');
-  };
-  const handleCancelLocalDelete = () => {
-    const id = storedFileIdRef.current;
-    if (id != null) cancelLocalDelete(id);
-    setLocalCopyPrompt('kept');
-  };
 
   // ── ミニコントロール（よく使うものだけ。状態・処理はフルと同じものを使う。見た目と操作の受け口は共通部品 MiniControlBar） ──
   const onAbLoopTap = () => {
@@ -1617,50 +1601,24 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
           ) : homeUploadStatus === 'done' ? (
             <div className={styles.uploadDoneWrap}>
               <p className={styles.uploadSuccess}>
-                ✅ ThinkCentre に保存しました。変換が完了すると Home タブから再生できます。
+                ✅ ThinkCentre に保存しました。{localCopyPrompt === 'deleted' ? 'アプリ内の一時コピーは消しました。' : ''}変換が完了すると Home タブから再生できます。
               </p>
-              {localCopyPrompt === 'ask' && (
-                <div className={styles.confirmBox}>
-                  <p className={styles.confirmText}>
-                    アプリ内に保存した動画（{fmtBytes(sourceFileRef.current.size)}）を消しますか？
-                  </p>
-                  <div className={styles.confirmBtns}>
-                    <button
-                      className={styles.confirmYes}
-                      onClick={handleDeleteLocalCopy}
-                    >
-                      Yes
-                    </button>
-                    <button
-                      className={styles.confirmNo}
-                      onClick={() => setLocalCopyPrompt('kept')}
-                    >
-                      No
-                    </button>
-                  </div>
-                </div>
-              )}
-              {localCopyPrompt === 'scheduled' && (
-                <div className={styles.confirmBox}>
-                  <p className={styles.confirmResult}>
-                    🗑 この動画を閉じたら（別の動画を開く・画面を離れる・次回起動時）、アプリ内の動画を消します。
-                    今の再生はこのまま続けられます。写真アプリの元の動画はそのまま残っています（このアプリからは消せません。要らなければ写真アプリで削除できます）。
-                  </p>
-                  <div className={styles.confirmBtns}>
-                    <button className={styles.confirmNo} onClick={handleCancelLocalDelete}>
-                      消すのをやめる
-                    </button>
-                  </div>
-                </div>
+              {!shouldShowPhotoDelete({ isIos: IS_IOS_DEVICE, uploadDone: true }) && (
+                <p className={styles.confirmResult}>この端末の元動画はアプリからは消せません。</p>
               )}
               {shouldShowPhotoDelete({ isIos: IS_IOS_DEVICE, uploadDone: true }) && (
                 <div className={styles.confirmBox}>
                   <div className={styles.confirmBtns}>
                     <button
                       className={styles.confirmYes}
-                      onClick={() => { window.location.href = buildShortcutUrl(window.location.href); }}
+                      style={{ fontSize: '1.05rem', padding: '0.8rem 0' }}
+                      onClick={() => {
+                        // 未設定ならショートカットが無いので、先に手順を見せる（設定したらもう一度押す）
+                        if (!loadPhotoSetupDone()) { setPhotoHelpOpen(true); return; }
+                        window.location.href = buildShortcutUrl(window.location.href);
+                      }}
                     >
-                      📷 写真アプリの元動画を消す
+                      🗑 iPhone から消す（写真アプリ）
                     </button>
                     <button
                       className={styles.confirmNo}

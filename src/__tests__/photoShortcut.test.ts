@@ -94,6 +94,7 @@ describe('写真の元動画を消すショートカット', () => {
     expect(PHOTO_SETUP_STEPS[1]).toContain('件数は 1 のまま');
     expect(PHOTO_SETUP_STEPS.join('')).not.toContain('写真を検索');
     expect(PHOTO_SETUP_STEPS[2]).toContain('写真を削除');
+    expect(PHOTO_SETUP_STEPS[2]).toContain('（似た名前の『写真アルバムから削除』『ファイルを削除』は別物で、動画は消えません）');
   });
 
   it('error で戻ったときだけ Files タブから始める', () => {

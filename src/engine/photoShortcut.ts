@@ -76,7 +76,7 @@ export function isPhotoTargetStale(savedAt: number | null, now: number): boolean
 export const PHOTO_SETUP_STEPS: readonly string[] = [
   `ショートカット App → 下の「ショートカット」タブ →「すべてのショートカット」→ 右上の「＋」→ 名前を「${PHOTO_DELETE_SHORTCUT}」にする（「MotionLab」と「元動画を消す」の間は半角スペース。下の「名前をコピー」で貼り付けると確実です）`,
   'アクション「最新のビデオを取得」を追加（件数は 1 のまま）',
-  'アクション「写真を削除」を追加（入力は前の「写真」）',
+  'アクション「写真を削除」を追加（入力は前の「写真」）（似た名前の『写真アルバムから削除』『ファイルを削除』は別物で、動画は消えません）',
   '完了。初回実行時の写真へのアクセス許可は「許可」',
 ];
 

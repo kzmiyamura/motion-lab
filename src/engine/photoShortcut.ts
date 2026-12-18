@@ -17,10 +17,56 @@ export function shouldShowPhotoDelete(o: { isIos: boolean; uploadDone: boolean }
   return o.isIos && o.uploadDone;
 }
 
-/** run-shortcut の URL。成功・キャンセルとも今のアプリに戻す */
+/** 戻り先 URL に付ける、ショートカットの結果を伝えるクエリ名 */
+export const PHOTO_RESULT_PARAM = 'photoShortcut';
+export type PhotoShortcutResult = 'error' | 'cancel';
+
+/** URL からショートカットの結果クエリを取り除く（無ければそのまま） */
+export function stripPhotoResult(url: string): string {
+  try {
+    const u = new URL(url);
+    u.searchParams.delete(PHOTO_RESULT_PARAM);
+    return u.toString();
+  } catch { return url; }
+}
+
+/** URL（または `?photoShortcut=…` の search）から結果を読む */
+export function readPhotoResult(urlOrSearch: string): PhotoShortcutResult | null {
+  const q = urlOrSearch.includes('?') ? urlOrSearch.slice(urlOrSearch.indexOf('?')) : urlOrSearch;
+  const v = new URLSearchParams(q.split('#')[0]).get(PHOTO_RESULT_PARAM);
+  return v === 'error' || v === 'cancel' ? v : null;
+}
+
+function withResult(appUrl: string, result: PhotoShortcutResult): string {
+  try {
+    const u = new URL(stripPhotoResult(appUrl));
+    u.searchParams.set(PHOTO_RESULT_PARAM, result);
+    return u.toString();
+  } catch { return appUrl; }
+}
+
+/**
+ * run-shortcut の URL。成功は今のアプリ、キャンセルは ?photoShortcut=cancel、
+ * 失敗（ショートカットが見つからない等）は ?photoShortcut=error を付けて戻す。
+ */
 export function buildShortcutUrl(appUrl: string, name = PHOTO_DELETE_SHORTCUT): string {
-  const back = encodeURIComponent(appUrl);
-  return `shortcuts://x-callback-url/run-shortcut?name=${encodeURIComponent(name)}&x-success=${back}&x-cancel=${back}`;
+  const enc = encodeURIComponent;
+  const ok = enc(stripPhotoResult(appUrl));
+  return `shortcuts://x-callback-url/run-shortcut?name=${enc(name)}`
+    + `&x-success=${ok}&x-cancel=${enc(withResult(appUrl, 'cancel'))}&x-error=${enc(withResult(appUrl, 'error'))}`;
+}
+
+export const PHOTO_ERROR_MESSAGE = 'ショートカットが見つかりませんでした。名前が一字一句同じか確認してください。';
+
+/** 名前をコピーする。成功したかを返す（clipboard が無い・拒否されたら false） */
+export async function copyShortcutName(
+  clip: Pick<Clipboard, 'writeText'> | undefined = typeof navigator !== 'undefined' ? navigator.clipboard : undefined,
+): Promise<boolean> {
+  try {
+    if (!clip) return false;
+    await clip.writeText(PHOTO_DELETE_SHORTCUT);
+    return true;
+  } catch { return false; }
 }
 
 export function isPhotoTargetStale(savedAt: number | null, now: number): boolean {
@@ -28,7 +74,7 @@ export function isPhotoTargetStale(savedAt: number | null, now: number): boolean
 }
 
 export const PHOTO_SETUP_STEPS: readonly string[] = [
-  `ショートカット App → 右上「＋」→ 名前を「${PHOTO_DELETE_SHORTCUT}」にする`,
+  `ショートカット App → 右上「＋」→ 名前を「${PHOTO_DELETE_SHORTCUT}」にする（「MotionLab」と「元動画を消す」の間は半角スペース。下の「名前をコピー」で貼り付けると確実です）`,
   'アクション「写真を検索」を追加 → フィルタ「メディアの種類 が ビデオ」、並べ替え「作成日」「新しい順」、制限を ON にして 1 件',
   'アクション「写真を削除」を追加（入力は前の「写真」）',
   '完了。初回実行時の写真へのアクセス許可は「許可」',

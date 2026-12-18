@@ -15,9 +15,10 @@ import { clearPendingUpload, loadPendingUpload, savePendingUpload, type PendingU
 import { saveFile, listFiles, deleteFile, type StoredFile } from '../engine/localFileStore';
 import { flushLocalDeletes } from '../engine/deferredLocalDelete';
 import {
-  PHOTO_NOTE, PHOTO_SETUP_STEPS, PHOTO_STALE_NOTE, buildShortcutUrl, isIosUserAgent, isPhotoTargetStale,
-  loadPhotoSetupDone, savePhotoSetupDone, shouldShowPhotoDelete,
+  PHOTO_NOTE, PHOTO_STALE_NOTE, buildShortcutUrl, isIosUserAgent, isPhotoTargetStale,
+  loadPhotoSetupDone, readPhotoResult, savePhotoSetupDone, shouldShowPhotoDelete, stripPhotoResult,
 } from '../engine/photoShortcut';
+import { PhotoShortcutSetup } from './PhotoShortcutSetup';
 
 const IS_IOS_DEVICE = typeof navigator !== 'undefined' && isIosUserAgent(navigator.userAgent, navigator.maxTouchPoints);
 import { SLOW_RATES, ZOOM_PRESETS, getStepSize, PSEUDO_SLOW_RATES, type SlowRate, type ZoomState } from '../hooks/useVideoTraining';
@@ -180,6 +181,30 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
   const [homeUploadDoneAt, setHomeUploadDoneAt] = useState<number | null>(null);
   /** ショートカット設定の案内（初回だけ開いておく。「設定済み」で畳む） */
   const [photoHelpOpen, setPhotoHelpOpen] = useState(() => !loadPhotoSetupDone());
+  /** ショートカットアプリから ?photoShortcut=error で戻ってきた（名前の不一致・未作成） */
+  const [photoShortcutError, setPhotoShortcutError] = useState(false);
+  // 起動時とフォーカス復帰時に、ショートカットの結果（?photoShortcut=…）を拾ってクエリを消す
+  useEffect(() => {
+    const check = () => {
+      const r = readPhotoResult(window.location.search);
+      if (!r) return;
+      if (r === 'error') {
+        savePhotoSetupDone(false);
+        setPhotoHelpOpen(true);
+        setPhotoShortcutError(true);
+      }
+      window.history.replaceState(window.history.state, '', stripPhotoResult(window.location.href));
+    };
+    check();
+    window.addEventListener('focus', check);
+    window.addEventListener('pageshow', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.removeEventListener('focus', check);
+      window.removeEventListener('pageshow', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, []);
 
   // Share state
   const [sharingId, setSharingId] = useState<string | null>(null);
@@ -1632,24 +1657,7 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
                     {isPhotoTargetStale(homeUploadDoneAt, Date.now()) ? `⚠ ${PHOTO_STALE_NOTE} ` : ''}{PHOTO_NOTE}
                   </p>
                   {photoHelpOpen && (
-                    <div className={styles.confirmResult}>
-                      <ol style={{ margin: '0.3rem 0', paddingLeft: '1.2rem' }}>
-                        {PHOTO_SETUP_STEPS.map(s => <li key={s}>{s}</li>)}
-                      </ol>
-                      <button
-                        className={styles.confirmNo}
-                        onClick={() => {
-                          savePhotoSetupDone(true);
-                          setPhotoHelpOpen(false);
-                          window.location.href = buildShortcutUrl(window.location.href);
-                        }}
-                      >
-                        作った → iPhone から消す
-                      </button>
-                      <p style={{ margin: '0.3rem 0 0', fontSize: '0.7rem', opacity: 0.8 }}>
-                        まだ作っていない場合は上の手順で先に作ってください。
-                      </p>
-                    </div>
+                    <PhotoShortcutSetup error={photoShortcutError} onRan={() => setPhotoHelpOpen(false)} />
                   )}
                 </div>
               )}
@@ -1703,6 +1711,13 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
   // ── Render ─────────────────────────────────────────────────────────────
   return (
     <div className={styles.wrapper}>
+
+      {/* ショートカットが見つからず戻ってきたとき（再読み込みで保存完了の表示が無いときの案内） */}
+      {photoShortcutError && !(homeUploadStatus === 'done' && IS_IOS_DEVICE) && (
+        <div className={styles.confirmBox}>
+          <PhotoShortcutSetup error onRan={() => setPhotoShortcutError(false)} />
+        </div>
+      )}
 
       {/* クリップボードコピー時のトースト（PC フォールバック） */}
       {shareToast && (

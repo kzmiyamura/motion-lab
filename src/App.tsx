@@ -16,6 +16,7 @@ import { HomeServerLibrary } from './components/HomeServerLibrary';
 import { ROUTINE_EVENT } from './engine/routineBus';
 import { getHomeServerVideo, resolveHomeServerUrl } from './engine/homeServer';
 import { parseVideoParam, withoutVideoParam } from './engine/videoLink';
+import { initialTabForPhotoResult } from './engine/photoShortcut';
 import styles from './App.module.css';
 
 // three/R3F は重いので遅延ロード（メインバンドルに含めない）
@@ -47,7 +48,11 @@ function App() {
   } = useAudioEngine();
 
   const { bpm: urlBpm, youtubeId: urlVid } = useUrlAnalysis();
-  const [mainTab, setMainTab] = useState<'youtube' | 'files' | 'rhythm' | 'studio' | 'homeserver' | '3d'>('youtube');
+  // 写真のショートカットが見つからず戻ってきた（?photoShortcut=error）なら Files タブから始める。
+  // FilePlayer の effect がクエリを消す前に読む必要があるので、初期化子で読む
+  const [mainTab, setMainTab] = useState<'youtube' | 'files' | 'rhythm' | 'studio' | 'homeserver' | '3d'>(
+    () => initialTabForPhotoResult(window.location.search, 'youtube'),
+  );
   const [homeVideoToPlay, setHomeVideoToPlay] = useState<{ id: string; name: string; url: string } | null>(null);
   const [ytViewMode, setYtViewMode] = useState<'audio' | 'video'>('video');
 
@@ -161,6 +166,7 @@ function App() {
             onBpmChange={setBpm}
             pendingHlsSource={homeVideoToPlay}
             onPendingHlsSourceConsumed={() => setHomeVideoToPlay(null)}
+            onPhotoShortcutError={() => setMainTab('files')}
           />
         </section>
       </div>

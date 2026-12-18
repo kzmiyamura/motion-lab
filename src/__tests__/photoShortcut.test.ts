@@ -1,7 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  PHOTO_DELETE_SHORTCUT, PHOTO_SETUP_STEPS, PHOTO_STALE_MS, buildShortcutUrl, isIosUserAgent,
-  isPhotoTargetStale, loadPhotoSetupDone, savePhotoSetupDone, shouldShowPhotoDelete,
+  PHOTO_DELETE_SHORTCUT, PHOTO_SETUP_STEPS, PHOTO_STALE_MS, buildShortcutUrl, copyShortcutName,
+  initialTabForPhotoResult, isIosUserAgent,
+  isPhotoTargetStale, loadPhotoSetupDone, readPhotoResult, savePhotoSetupDone, shouldShowPhotoDelete,
+  stripPhotoResult,
 } from '../engine/photoShortcut';
 
 beforeEach(() => localStorage.clear());
@@ -12,9 +14,46 @@ describe('写真の元動画を消すショートカット', () => {
     expect(u.startsWith('shortcuts://x-callback-url/run-shortcut?name=')).toBe(true);
     expect(u).toContain(`name=${encodeURIComponent(PHOTO_DELETE_SHORTCUT)}`);
     const back = encodeURIComponent('https://motion-lab-apa.pages.dev/?tab=file#x');
-    expect(u).toContain(`&x-success=${back}`);
-    expect(u).toContain(`&x-cancel=${back}`);
+    expect(u).toContain(`&x-success=${back}&`);
     expect(u).not.toContain(' ');
+  });
+
+  it('URL: x-cancel は ?photoShortcut=cancel、x-error は ?photoShortcut=error を付けて戻す。x-success は今のまま', () => {
+    const u = buildShortcutUrl('https://motion-lab-apa.pages.dev/?tab=file#x');
+    const param = (k: string) => new URL(u.replace('shortcuts://', 'https://')).searchParams.get(k)!;
+    expect(param('x-success')).toBe('https://motion-lab-apa.pages.dev/?tab=file#x');
+    expect(param('x-cancel')).toBe('https://motion-lab-apa.pages.dev/?tab=file&photoShortcut=cancel#x');
+    expect(param('x-error')).toBe('https://motion-lab-apa.pages.dev/?tab=file&photoShortcut=error#x');
+  });
+
+  it('URL: すでに結果クエリが付いた URL から作っても、付きっぱなし・二重にならない', () => {
+    const u = buildShortcutUrl('https://a.example/?photoShortcut=error&x=1');
+    const param = (k: string) => new URL(u.replace('shortcuts://', 'https://')).searchParams.get(k)!;
+    expect(param('x-success')).toBe('https://a.example/?x=1');
+    expect(param('x-error')).toBe('https://a.example/?x=1&photoShortcut=error');
+  });
+
+  it('結果クエリを読む・取り除く', () => {
+    expect(readPhotoResult('?photoShortcut=error')).toBe('error');
+    expect(readPhotoResult('?a=1&photoShortcut=cancel')).toBe('cancel');
+    expect(readPhotoResult('?photoShortcut=zzz')).toBeNull();
+    expect(readPhotoResult('')).toBeNull();
+    expect(stripPhotoResult('https://a.example/p?photoShortcut=error&b=2#h')).toBe('https://a.example/p?b=2#h');
+    expect(stripPhotoResult('https://a.example/p#h')).toBe('https://a.example/p#h');
+  });
+
+  it('名前の半角スペース（全角ではない）と、手順の明記', () => {
+    expect(PHOTO_DELETE_SHORTCUT).toContain('MotionLab 元');
+    expect(PHOTO_DELETE_SHORTCUT).not.toContain('　');
+    expect(PHOTO_SETUP_STEPS[0]).toContain('半角スペース');
+  });
+
+  it('名前をコピー: clipboard に名前を書く。使えない・拒否なら false', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    expect(await copyShortcutName({ writeText })).toBe(true);
+    expect(writeText).toHaveBeenCalledWith(PHOTO_DELETE_SHORTCUT);
+    expect(await copyShortcutName({ writeText: vi.fn().mockRejectedValue(new Error('x')) })).toBe(false);
+    expect(await copyShortcutName(undefined)).toBe(false);
   });
 
   it('表示条件: iOS かつ保存完了のときだけ', () => {
@@ -47,5 +86,20 @@ describe('写真の元動画を消すショートカット', () => {
   it('手順は 4 つで、ショートカット名を含む', () => {
     expect(PHOTO_SETUP_STEPS).toHaveLength(4);
     expect(PHOTO_SETUP_STEPS[0]).toContain(PHOTO_DELETE_SHORTCUT);
+  });
+
+  it('手順の文言: ショートカットタブ → すべてのショートカット → 右上＋、最新のビデオを取得 → 写真を削除', () => {
+    expect(PHOTO_SETUP_STEPS[0]).toContain('下の「ショートカット」タブ →「すべてのショートカット」→ 右上の「＋」');
+    expect(PHOTO_SETUP_STEPS[1]).toContain('最新のビデオを取得');
+    expect(PHOTO_SETUP_STEPS[1]).toContain('件数は 1 のまま');
+    expect(PHOTO_SETUP_STEPS.join('')).not.toContain('写真を検索');
+    expect(PHOTO_SETUP_STEPS[2]).toContain('写真を削除');
+  });
+
+  it('error で戻ったときだけ Files タブから始める', () => {
+    expect(initialTabForPhotoResult('?photoShortcut=error', 'youtube')).toBe('files');
+    expect(initialTabForPhotoResult('?photoShortcut=cancel', 'youtube')).toBe('youtube');
+    expect(initialTabForPhotoResult('', 'youtube')).toBe('youtube');
+    expect(initialTabForPhotoResult('?v=abc&photoShortcut=error', 'rhythm')).toBe('files');
   });
 });

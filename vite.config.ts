@@ -21,6 +21,8 @@ export default defineConfig({
       workbox: {
         // ビルド成果物（JS/CSS/HTML/画像/音声）をプリキャッシュ
         globPatterns: ['**/*.{js,css,html,svg,ico,png,webp,wav,ogg,mp3}'],
+        // /assets/ の欠けに 404 を返すための置き物（public/assets/404.html）はプリキャッシュしない
+        globIgnores: ['assets/404.html'],
 
         // VSCO サンプル音源: GitHub raw からの取得を CacheFirst でキャッシュ
         // → 一度ダウンロードすれば地下のスタジオでもオフライン再生可能

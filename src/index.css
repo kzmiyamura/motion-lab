@@ -4,6 +4,8 @@
 
 /* ── Design tokens ── */
 :root {
+  /* CSS のハッシュを必ず変えて、汚染された古い URL のキャッシュを捨てさせるための印（値に意味はない） */
+  --css-rev: 2;
   /* ノッチ・ステータスバー・ホームバーを避ける余白（viewport-fit=cover 前提）。変数にしておくと検証で値を差し替えられる */
   --sa-top:    env(safe-area-inset-top, 0px);
   --sa-right:  env(safe-area-inset-right, 0px);

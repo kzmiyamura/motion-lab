@@ -74,8 +74,8 @@ export function isPhotoTargetStale(savedAt: number | null, now: number): boolean
 }
 
 export const PHOTO_SETUP_STEPS: readonly string[] = [
-  `ショートカット App → 右上「＋」→ 名前を「${PHOTO_DELETE_SHORTCUT}」にする（「MotionLab」と「元動画を消す」の間は半角スペース。下の「名前をコピー」で貼り付けると確実です）`,
-  'アクション「写真を検索」を追加 → フィルタ「メディアの種類 が ビデオ」、並べ替え「作成日」「新しい順」、制限を ON にして 1 件',
+  `ショートカット App → 下の「ショートカット」タブ →「すべてのショートカット」→ 右上の「＋」→ 名前を「${PHOTO_DELETE_SHORTCUT}」にする（「MotionLab」と「元動画を消す」の間は半角スペース。下の「名前をコピー」で貼り付けると確実です）`,
+  'アクション「最新のビデオを取得」を追加（件数は 1 のまま）',
   'アクション「写真を削除」を追加（入力は前の「写真」）',
   '完了。初回実行時の写真へのアクセス許可は「許可」',
 ];
@@ -88,4 +88,9 @@ export function loadPhotoSetupDone(): boolean {
 }
 export function savePhotoSetupDone(done: boolean): void {
   try { if (done) localStorage.setItem(SETUP_DONE_KEY, '1'); else localStorage.removeItem(SETUP_DONE_KEY); } catch { /* 無視 */ }
+}
+
+/** ショートカットが見つからず戻ってきたとき（?photoShortcut=error）は Files タブから始める。それ以外は fallback */
+export function initialTabForPhotoResult<T extends string>(search: string, fallback: T): T | 'files' {
+  return readPhotoResult(search) === 'error' ? 'files' : fallback;
 }

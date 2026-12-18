@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  PHOTO_DELETE_SHORTCUT, PHOTO_SETUP_STEPS, PHOTO_STALE_MS, buildShortcutUrl, copyShortcutName, isIosUserAgent,
+  PHOTO_DELETE_SHORTCUT, PHOTO_SETUP_STEPS, PHOTO_STALE_MS, buildShortcutUrl, copyShortcutName,
+  initialTabForPhotoResult, isIosUserAgent,
   isPhotoTargetStale, loadPhotoSetupDone, readPhotoResult, savePhotoSetupDone, shouldShowPhotoDelete,
   stripPhotoResult,
 } from '../engine/photoShortcut';
@@ -85,5 +86,20 @@ describe('写真の元動画を消すショートカット', () => {
   it('手順は 4 つで、ショートカット名を含む', () => {
     expect(PHOTO_SETUP_STEPS).toHaveLength(4);
     expect(PHOTO_SETUP_STEPS[0]).toContain(PHOTO_DELETE_SHORTCUT);
+  });
+
+  it('手順の文言: ショートカットタブ → すべてのショートカット → 右上＋、最新のビデオを取得 → 写真を削除', () => {
+    expect(PHOTO_SETUP_STEPS[0]).toContain('下の「ショートカット」タブ →「すべてのショートカット」→ 右上の「＋」');
+    expect(PHOTO_SETUP_STEPS[1]).toContain('最新のビデオを取得');
+    expect(PHOTO_SETUP_STEPS[1]).toContain('件数は 1 のまま');
+    expect(PHOTO_SETUP_STEPS.join('')).not.toContain('写真を検索');
+    expect(PHOTO_SETUP_STEPS[2]).toContain('写真を削除');
+  });
+
+  it('error で戻ったときだけ Files タブから始める', () => {
+    expect(initialTabForPhotoResult('?photoShortcut=error', 'youtube')).toBe('files');
+    expect(initialTabForPhotoResult('?photoShortcut=cancel', 'youtube')).toBe('youtube');
+    expect(initialTabForPhotoResult('', 'youtube')).toBe('youtube');
+    expect(initialTabForPhotoResult('?v=abc&photoShortcut=error', 'rhythm')).toBe('files');
   });
 });

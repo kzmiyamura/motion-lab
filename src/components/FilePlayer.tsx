@@ -46,6 +46,8 @@ type Props = {
   /** Home タブから「このThinkCentre動画を開く」と指定された時に渡される */
   pendingHlsSource?: { id: string; name: string; url: string } | null;
   onPendingHlsSourceConsumed?: () => void;
+  /** 写真のショートカットが見つからず戻ってきたとき（再読み込みなしのフォーカス復帰を含む）に Files タブを開く */
+  onPhotoShortcutError?: () => void;
 };
 
 function formatTime(s: number): string {
@@ -106,7 +108,9 @@ function shouldUseHlsJs(): boolean {
   return Hls.isSupported();
 }
 
-export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSourceConsumed }: Props) {
+export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSourceConsumed, onPhotoShortcutError }: Props) {
+  const onPhotoErrorRef = useRef(onPhotoShortcutError);
+  useEffect(() => { onPhotoErrorRef.current = onPhotoShortcutError; });
   const navigate = useNavigate();
   const [subTab, setSubTab] = useState<'local' | 'drive'>('local');
   const [source, setSource] = useState<FileSource | null>(null);
@@ -192,6 +196,7 @@ export function FilePlayer({ bpm, onBpmChange, pendingHlsSource, onPendingHlsSou
         savePhotoSetupDone(false);
         setPhotoHelpOpen(true);
         setPhotoShortcutError(true);
+        onPhotoErrorRef.current?.();
       }
       window.history.replaceState(window.history.state, '', stripPhotoResult(window.location.href));
     };

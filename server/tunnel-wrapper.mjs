@@ -35,13 +35,20 @@ if (!REPORT_URL || !SECRET) {
   process.exit(1);
 }
 
-const URL_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/;
+// 2026-12 頃から `xxx.z1.trycloudflare.com` のように途中の階層が入る形でも発行される。
+// 発行失敗時のエラー文に出る api.trycloudflare.com は、トンネルの URL ではないので除外する。
+const URL_RE = /https:\/\/(?!api\.trycloudflare\.com)(?:[a-z0-9-]+\.)+trycloudflare\.com/;
 
 // 現在稼働中の cloudflared 子プロセスと、そのトンネルURL。
 // ヘルスチェックとの競合を防ぐためモジュールスコープで一元管理する。
 let currentProc = null;
 let currentUrl = null;
 let probeFailStreak = 0;
+let reportedUrl = null;   // 中継への報告が成功したURL
+let urlIssuedAt = 0;     // 今のURLが発行された時刻
+let everHealthy = false;  // 今のURLに一度でもつながったか
+// 当たりのURLは約60秒で開通する。DNSに永久に載らない「外れURL」もあるので、長く待ちすぎない
+const FIRST_HEALTHY_GRACE_MS = 60000;
 let restarting = false; // 強制再起動〜新spawn完了までのガード
 
 async function reportUrl(url) {
@@ -54,6 +61,7 @@ async function reportUrl(url) {
     if (!res.ok) {
       console.error(`[tunnel-wrapper] report failed: HTTP ${res.status}`, await res.text());
     } else {
+      reportedUrl = url;
       console.log(`[tunnel-wrapper] reported new URL: ${url}`);
     }
   } catch (e) {
@@ -82,6 +90,8 @@ function startTunnel() {
       if (match) {
         reported = true;
         currentUrl = match[0];
+        urlIssuedAt = Date.now();
+        everHealthy = false;
         reportUrl(currentUrl);
       }
     }
@@ -106,6 +116,9 @@ function startTunnel() {
  */
 async function healthProbe() {
   if (restarting || !currentProc || !currentUrl) return; // 起動直後・再起動中はスキップ
+  const probedUrl = currentUrl;
+  // PC起動直後などで報告に失敗していたら、成功するまで送り直す（しないと中継が古いURLのまま残る）
+  if (reportedUrl !== currentUrl) await reportUrl(currentUrl);
 
   let ok = false;
   try {
@@ -117,13 +130,19 @@ async function healthProbe() {
     ok = false;
   }
 
+  if (probedUrl !== currentUrl) return; // 確認中にトンネルが替わった: 古いURLの結果は使わない
+
   if (ok) {
+    everHealthy = true;
     if (probeFailStreak > 0) {
       console.log('[tunnel-wrapper] health probe recovered');
     }
     probeFailStreak = 0;
     return;
   }
+
+  // 新しいURLはDNSに載るまで1分以上かかることがある。一度つながるまでは猶予内の失敗を数えない
+  if (!everHealthy && Date.now() - urlIssuedAt < FIRST_HEALTHY_GRACE_MS) return;
 
   probeFailStreak++;
   console.error(`[tunnel-wrapper] health probe failed (${probeFailStreak}/${HEALTH_FAIL_MAX}) url=${currentUrl}`);

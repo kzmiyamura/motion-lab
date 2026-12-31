@@ -58,7 +58,7 @@ describe('ベーシックで sides が食い違っても通過を出さない', 
     const sheet = parseChoreoSheet(json)!;
     expect(sheet.rows[0].pass).toBeNull();
     expect(sheet.rows[0].diagram).toBeNull();
-    expect(sheet.rows[1].startPos).toBe('男左・女右');   // 1 行目の終わり = 始まり（右）のまま
+    expect(sheet.rows[1].startPos).toBe('立ち位置：男が左');   // 1 行目の終わり = 始まり（右）のまま
   });
 
   it('partChips: 通過のチップが出ない。明示の passSide は消さない', () => {

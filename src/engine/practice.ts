@@ -386,9 +386,9 @@ export class BeatScheduler {
 
 // ─── 設定の保存 ───────────────────────────────────────────────────────────
 
-export type PracticePrefs = { speed: Speed; clicks: boolean; voice: boolean; videoSound: boolean };
+export type PracticePrefs = { speed: Speed; videoSound: boolean };
 
-export const DEFAULT_PREFS: PracticePrefs = { speed: 0.5, clicks: true, voice: false, videoSound: false };
+export const DEFAULT_PREFS: PracticePrefs = { speed: 0.5, videoSound: false };
 
 const PREFS_KEY = 'motionlab.practice.v1';
 
@@ -399,8 +399,6 @@ export function loadPrefs(): PracticePrefs {
     const p = JSON.parse(raw) as Partial<PracticePrefs>;
     return {
       speed: (SPEEDS as readonly number[]).includes(p.speed as number) ? (p.speed as Speed) : DEFAULT_PREFS.speed,
-      clicks: typeof p.clicks === 'boolean' ? p.clicks : DEFAULT_PREFS.clicks,
-      voice: typeof p.voice === 'boolean' ? p.voice : DEFAULT_PREFS.voice,
       videoSound: typeof p.videoSound === 'boolean' ? p.videoSound : DEFAULT_PREFS.videoSound,
     };
   } catch {

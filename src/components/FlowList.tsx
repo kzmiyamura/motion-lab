@@ -48,7 +48,7 @@ export function FlowList({ rows, frames, currentIndex, onPick, layout, heading =
                   <span className={styles.name}>{row.name}{row.uncertain && <span className={styles.q} aria-label="推定">?</span>}</span>
                   <span className={styles.meta}>
                     {row.hold && <span className={styles.hold}>{row.hold}</span>}
-                    <span className={styles.counts}>{row.counts}</span>
+                    {row.counts && <span className={styles.counts}>{row.counts}</span>}
                   </span>
                 </span>
               </button>

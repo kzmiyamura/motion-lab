@@ -304,7 +304,7 @@ describe('FlipView', () => {
   it('1 技 1 ページ: 名前・カウントの行・男女・ページ番号・前後の技名', () => {
     render(<FlipView sheet={sheetData()} frames={new Map()} framesIndex={INDEX} />);
     const page = currentPage();
-    expect(within(page).getByRole('heading', { name: '男右・女左 → ベーシック' })).toBeInTheDocument();
+    expect(within(page).getByRole('heading', { name: 'ベーシック' })).toBeInTheDocument();
     expect(within(page).getByText('1-2-3')).toBeInTheDocument();
     expect(within(page).getAllByText('男')).toHaveLength(2);
     expect(screen.getByTestId('flip-page')).toHaveTextContent('1 / 3');
@@ -312,12 +312,22 @@ describe('FlipView', () => {
     // パラパラ漫画: flip[] の 8 コマ、最初のコマの字は「1」
     expect(screen.getByTestId('flipbook').querySelectorAll('img')).toHaveLength(8);
     // 最初のコマの字は立ち位置（画面の左右）
-    expect(screen.getByTestId('flip-caption')).toHaveTextContent('1男右・女左');
+    expect(screen.getByTestId('flip-caption')).toHaveTextContent('1立ち位置：男が右');
   });
 
-  it('ターンの技は「男左・女右 → 女性ライトターン」（CBL で入れ替わった後）', async () => {
+  it('ターンの技は「ライトターン」、立ち位置は CBL で入れ替わった後', async () => {
     render(<FlipView sheet={sheetData()} frames={new Map()} framesIndex={INDEX} initialIndex={2} />);
-    expect(within(currentPage()).getByRole('heading', { name: '男左・女右 → 女性ライトターン' })).toBeInTheDocument();
+    expect(within(currentPage()).getByRole('heading', { name: 'ライトターン' })).toBeInTheDocument();
+    expect(within(currentPage()).getByTestId('start-pos')).toHaveTextContent('立ち位置：男が左');
+  });
+
+  it('カウントの分からない動画: 数字・足・カウントの行を出さない。音のボタンも無い', () => {
+    const r = { ...RESULT, routine: { ...RESULT.routine, grid: { beatSec: BEAT, provisional: true } } };
+    render(<FlipView sheet={parseChoreoSheet(JSON.stringify(r))!} frames={new Map()} framesIndex={INDEX} />);
+    expect(within(currentPage()).queryByText('1-2-3')).toBeNull();
+    expect(screen.queryByText(/1-8/)).toBeNull();
+    expect(screen.getByTestId('flip-caption').textContent).toBe('立ち位置：男が右');
+    expect(screen.queryByTitle('カウントのクリック')).toBeNull();
   });
 
   it('半拍のコマ: 「1」「1&」「2」… と出る', () => {
@@ -559,8 +569,11 @@ describe('ReportModal の めくり / 一覧', () => {
     render(<ReportModal jobId="j" videoTitle="t" baseUrl="https://home.example" onClose={() => {}} />);
     const rows = await screen.findAllByTestId('choreo-row', {}, { timeout: 10000 });
     expect(screen.queryByTestId('flip-view')).toBeNull(); // 一覧を選んでいる（保存済み）
-    fireEvent.click(rows[2]);
-    await waitFor(() => expect(screen.getByTestId('flip-view')).toBeInTheDocument(), { timeout: 10000 });
+    // カードを押せるようになる（useCardTap の effect）のは行が出た直後。その隙に押すと反応しないので、開くまで押す
+    await waitFor(() => {
+      if (!screen.queryByTestId('flip-view')) fireEvent.click(rows[2]);
+      expect(screen.getByTestId('flip-view')).toBeInTheDocument();
+    }, { timeout: 10000 });
     expect(screen.getByTestId('flip-page')).toHaveTextContent('3 / 3');
     expect(localStorage.getItem(VIEW_STORAGE_KEY)).toBe('flip');
     // flip[] の URL はホームサーバーへ解決される

@@ -1,6 +1,6 @@
 import { useId } from 'react';
 import type { MoveDiagramData } from '../engine/choreoSheet';
-import { fmtRotations } from '../engine/choreoSheet';
+import { fmtRotations, turnWord } from '../engine/choreoSheet';
 import { NO_PASS_MOVES } from '../engine/noPass';
 import styles from './ChoreoSheet.module.css';
 
@@ -64,8 +64,7 @@ export function MoveDiagram({ data }: { data: MoveDiagramData }) {
   const turn = data.turn;
   const turner = turn && turn.by === 'leader' ? { x: mx, color: BLUE, head: blueHead } : turn ? { x: endX, color: PINK, head: pinkHead } : null;
   const rot = turn?.rotations ? `×${fmtRotations(turn.rotations)}` : '';
-  const dirWord = turn?.direction === 'right' ? '右回り' : turn?.direction === 'left' ? '左回り' : '回る';
-  const kindWord = turn?.kind === 'inside' ? 'インサイド' : turn?.kind === 'outside' ? 'アウトサイド' : '';
+  const word = turn ? turn.word ?? turnWord(turn, data.move) : '';
 
   return (
     <figure className={styles.diagram} data-testid="move-diagram">
@@ -114,7 +113,7 @@ export function MoveDiagram({ data }: { data: MoveDiagramData }) {
             <text x={turner.x < 60 ? 4 : turner.x > W - 60 ? W - 4 : turner.x} y={Y + R + 20}
               textAnchor={turner.x < 60 ? 'start' : turner.x > W - 60 ? 'end' : 'middle'}
               fontSize={9.5} fontWeight={700} fill={turner.color}>
-              {kindWord ? `${kindWord}（${dirWord}）${rot}` : `${dirWord}${rot}`}
+              {`${word}${rot}`}
             </text>
           </g>
         )}

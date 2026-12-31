@@ -1,5 +1,6 @@
 import { useEffect, useRef, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { ChoreoSheetData, MoveFrameSet, SheetRow } from '../engine/choreoSheet';
+import { isLegLabel } from '../engine/caption';
 import styles from './ChoreoSheet.module.css';
 import { MoveDiagram } from './MoveDiagram';
 import type { CardState } from '../engine/sheetState';
@@ -82,7 +83,7 @@ function MovePhotos({ set, row, linkOut }: { set: MoveFrameSet; row: SheetRow; l
     const n = set.frames.length;
     return (
       <div className={styles.shots} data-testid="choreo-shots">
-        {set.frames.map((f, i) => wrap(
+        {set.frames.map(f => (row.countUnknown ? { ...f, count: undefined, label: f.label && isLegLabel(f.label) ? '' : f.label } : f)).map((f, i) => wrap(
           f.url,
           styles.shot,
           <img src={f.url} alt={`#${row.no} ${row.name} ${i + 1}/${n}コマ目${f.count ? ` ${f.count}拍目` : ''}${f.label ? ` ${f.label}` : ''}`}
@@ -110,7 +111,7 @@ function MovePhotos({ set, row, linkOut }: { set: MoveFrameSet; row: SheetRow; l
 
 /**
  * 振付シート: 1行 = 1技。上から順に読むだけでルーティンを頭から踊れるよう、
- * 技名を大きく、その下にカウントごとの男女の動き（1-2-3 男:… 女:…）、手・回転・通る側は普通の言葉で小さく、
+ * 見出しは「手の状態＋動き」、その下に終わりの手の状態。カウントごとの細かい動きは折りたたみ、
  * 最後に技の区間の連続コマ写真。元動画があればカードを押すとその技だけ 0.5 倍で繰り返し流す
  */
 export function ChoreoSheet({
@@ -181,37 +182,40 @@ export function ChoreoSheet({
               <div className={styles.head}>
                 <span className={styles.no}>#{row.no}</span>
                 {row.time && <span className={styles.time}>{row.time}</span>}
-                <span className={styles.counts}>{row.counts}</span>
+                {row.counts && <span className={styles.counts}>{row.counts}</span>}
                 {playable && <span className={styles.playMark} aria-hidden="true">{playing ? '■' : '▶'}</span>}
               </div>
               <p className={styles.name}>
-                {row.startPos && <span className={styles.pos} data-testid="start-pos">{row.startPos} →</span>}{row.startPos && " "}
-                {row.name}
+                {row.title ?? row.name}
                 {row.uncertain && (
                   <span className={styles.q} title="推定を含む（自信が低い）" aria-label="推定">?</span>
                 )}
               </p>
+              {row.endHand && <p className={styles.endHand} data-testid="end-hand">{row.endHand}</p>}
+              {row.handNote && <p className={styles.facts}>⚠ {row.handNote}</p>}
+              {row.startPos && <p className={styles.facts} data-testid="start-pos">{row.startPos}</p>}
               {states?.[row.index] && <StateStrip state={states[row.index]!} />}
-              {row.steps.length > 0 && (
-                <ul className={styles.steps}>
-                  {row.steps.map((s, i) => (
-                    <li key={i} className={styles.step}>
-                      <span className={styles.stepCount}>{s.count}</span>
-                      {s.leader && <span className={styles.lead}><b>男</b>{s.leader}</span>}
-                      {s.follower && <span className={styles.follow}><b>女</b>{s.follower}</span>}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {/* 回転・通る側は図の下の説明に出るので、図がある行は手だけ */}
-              {(row.diagram ? row.hold : (row.hold || row.turn || row.pass)) && (
-                <p className={styles.facts}>
-                  {(row.diagram ? [row.hold] : [row.hold, row.turn, row.pass]).filter(Boolean).join(' ／ ')}
-                </p>
+              {/* 手は見出し、回転・通る側は図の下の説明に出る */}
+              {!row.diagram && (row.turn || row.pass) && (
+                <p className={styles.facts}>{[row.turn, row.pass].filter(Boolean).join(' ／ ')}</p>
               )}
               {/* 男も回った行は 1 行だけ添える（図・説明の turn は女性のターン） */}
               {row.leaderTurn && <p className={styles.facts}>{row.leaderTurn}</p>}
               {row.diagram && <MoveDiagram data={row.diagram} />}
+              {row.steps.length > 0 && (
+                <details className={styles.stepsMore} onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+                  <summary>カウントごとの動き</summary>
+                  <ul className={styles.steps}>
+                    {row.steps.map((s, i) => (
+                      <li key={i} className={styles.step}>
+                        <span className={styles.stepCount}>{s.count}</span>
+                        {s.leader && <span className={styles.lead}><b>男</b>{s.leader}</span>}
+                        {s.follower && <span className={styles.follow}><b>女</b>{s.follower}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
               {photos && <MovePhotos set={photos} row={row} linkOut={!playable} />}
             </li>
           );

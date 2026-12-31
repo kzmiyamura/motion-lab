@@ -66,15 +66,15 @@ describe('choreoSheet（純関数）', () => {
     expect(fmtRotations(1.5)).toBe('1½');
     expect(fmtRotations(0.5)).toBe('½');
     expect(fmtRotations(2)).toBe('2');
-    expect(holdLabel('RR', 'RR')).toBe('右手同士（握手）でつなぐ');
-    expect(holdLabel('LR', 'LR')).toBe('男の左手と女の右手でつなぐ');
-    expect(holdLabel('LL', 'RR')).toBe('左手同士 → 右手同士（握手）に持ち替え');
-    expect(holdLabel('LR', 'none')).toBe('男の左手と女の右手 → 手を離す');
+    expect(holdLabel('RR', 'RR')).toBe('右手同士');
+    expect(holdLabel('LR', 'LR')).toBe('男の左手×女の右手');
+    expect(holdLabel('LL', 'RR')).toBe('左手同士 → 右手同士');
+    expect(holdLabel('LR', 'none')).toBe('男の左手×女の右手 → 手を離す');
     expect(holdLabel('none', 'none')).toBe('手を離す');
     expect(holdLabel(null, null)).toBeNull();
-    expect(turnLabel({ by: 'follower', direction: 'left', rotations: 1.5 })).toBe('女: 左回り（反時計回り）1½回転・インサイドターン');
-    expect(turnLabel({ by: 'leader', direction: 'right', rotations: 1 })).toBe('男: 右回り（時計回り）1回転');
-    expect(turnLabel({ by: 'follower', direction: null, rotations: 2 })).toBe('女: 2回転');
+    expect(turnLabel({ by: 'follower', direction: 'left', rotations: 1.5 })).toBe('女: レフトターン1½回転（反時計回り）');
+    expect(turnLabel({ by: 'leader', direction: 'right', rotations: 1 })).toBe('男: ライトターン1回転（時計回り）');
+    expect(turnLabel({ by: 'follower', direction: null, rotations: 2 })).toBe('女: ターン2回転');
     expect(turnLabel(null)).toBeNull();
     expect(passLabel('left')).toBe('女が男の左側を通る');
   });
@@ -95,10 +95,10 @@ describe('choreoSheet（純関数）', () => {
     // 向きが分からなければサーバーの kind
     expect(turnKind({ by: 'follower', direction: null, kind: 'outside' })).toBe('outside');
     expect(turnKind({ by: 'follower', direction: null })).toBeNull();
-    expect(turnLabel(right, 'LR')).toBe('女: 右回り（時計回り）2回転・アウトサイドターン');
-    expect(turnLabel(right, null, 'RL')).toBe('女: 右回り（時計回り）2回転・アウトサイドターン');
-    expect(turnLabel({ by: 'leader', direction: 'right', rotations: 1 })).toBe('男: 右回り（時計回り）1回転');
-    expect(TURN_LEGEND).toContain('右回り＝上から見て時計回り');
+    expect(turnLabel(right, 'right_turn')).toBe('女: ライトターン2回転（時計回り）');
+    expect(turnLabel(right, 'cbl_outside_turn')).toBe('女: アウトサイドターン2回転（時計回り）');
+    expect(turnLabel({ by: 'leader', direction: 'right', rotations: 1 })).toBe('男: ライトターン1回転（時計回り）');
+    expect(TURN_LEGEND).toContain('ライトターン＝回る人自身の右回り（上から見て時計回り）');
     expect(TURN_LEGEND).toContain('左回り＝インサイド');
     expect(passLabel('left', { followerStart: 'right', followerEnd: 'left' })).toBe('女が男の左側を通る（画面右→左）');
     expect(passLabel(null, { followerStart: 'right', followerEnd: 'left' })).toBe('女が反対側へ（画面右→左）');
@@ -114,7 +114,7 @@ describe('choreoSheet（純関数）', () => {
       followerStart: 'right', followerEnd: 'left', pass: 'left', hold: 'LR',
       turn: { by: 'follower', direction: 'left', rotations: 1, kind: 'inside' },
     });
-    expect(d.caption).toBe('女が男の左側を通る（画面右→左） ／ 女: 左回り（反時計回り）1回転・インサイドターン');
+    expect(d.caption).toBe('女が男の左側を通る（画面右→左） ／ 女: インサイドターン1回転（反時計回り）');
     // 何も起きない技は図を出さない
     expect(diagramFor({ move: 'basic', holdStart: 'LR' })).toBeNull();
   });
@@ -125,8 +125,8 @@ describe('choreoSheet（純関数）', () => {
     expect(s.beatSec).toBeCloseTo(0.625);
     expect(s.rows).toHaveLength(4);
     expect(s.rows[2]).toMatchObject({
-      no: 3, time: '0:14', counts: '1-8', name: 'CBL＋女性レフトターン×1½（インサイド）', start: 14.2, end: 19.4,
-      hold: '男の左手と女の右手 → 右手同士（握手）に持ち替え', turn: '女: 左回り（反時計回り）1½回転・インサイドターン', pass: '女が男の左側を通る', uncertain: true,
+      no: 3, time: '0:14', counts: '1-8', name: 'CBL＋インサイドターン×1½', title: '男の左手×女の右手で CBL＋インサイドターン×1½', endHand: '終わり：右手同士', start: 14.2, end: 19.4,
+      hold: '男の左手×女の右手 → 右手同士', turn: '女: インサイドターン1½回転（反時計回り）', pass: '女が男の左側を通る', uncertain: true,
     });
     // steps は最大2行
     expect(s.rows[2].steps).toEqual([
@@ -136,31 +136,31 @@ describe('choreoSheet（純関数）', () => {
     expect(s.rows[1].steps).toEqual([]);
     expect(s.rows[0].uncertain).toBe(false);
     // name 省略時は技の語彙から。confidence が低い行は「?」。最後の行の終わりは counts × 拍
-    expect(s.rows[3]).toMatchObject({ name: '女性ライトターン', counts: '1-16', turn: '女: 右回り（時計回り）1回転・アウトサイドターン', uncertain: true, hold: null });
+    expect(s.rows[3]).toMatchObject({ name: 'ライトターン', title: 'ライトターン', counts: '1-16', turn: '女: ライトターン1回転（時計回り）', uncertain: true, hold: null });
     expect(s.rows[3].end).toBeCloseTo(19.4 + 16 * 0.625);
   });
 
   it('立ち位置（画面の左右）: 見えた側 > 前の終わり（通過で反対へ）> 男の側の反対', () => {
     const s = parseChoreoSheet(JSON.stringify(RESULT))!;
-    expect(s.rows.map(r => r.startPos)).toEqual(['男右・女左', '男右・女左', '男左・女右', '男右・女左']);
+    expect(s.rows.map(r => r.startPos)).toEqual(['右', '右', '左', '右'].map(s => `立ち位置：男が${s}`));
     const seen = parseChoreoSheet(JSON.stringify({ routine: { moves: [
       { start: 0, move: 'basic', sides: { followerStart: 'right', followerEnd: 'right' } },
       { start: 3, move: 'right_turn', turn: { by: 'follower', direction: 'right', rotations: 2 } },
       { start: 6, move: 'basic', sides: { followerStart: 'left', followerEnd: 'left' } },
     ] } }))!;
-    expect(seen.rows.map(r => r.startPos)).toEqual(['男左・女右', '男左・女右', '男右・女左']);
+    expect(seen.rows.map(r => r.startPos)).toEqual(['左', '左', '右'].map(s => `立ち位置：男が${s}`));
     // 何も分からなければ出さない
     expect(parseChoreoSheet(JSON.stringify({ routine: { moves: [{ start: 0, move: 'basic' }] } }))!.rows[0].startPos).toBeNull();
-    expect(startPosLabel('left')).toBe('男右・女左');
+    expect(startPosLabel('left')).toBe('立ち位置：男が右');
   });
 
   it('回る技の名前はダンサーの言い方（ライト = 回る人自身の右 = 時計回り）', () => {
     const f = (dir: string, n: number) => ({ by: 'follower' as const, direction: dir as 'left' | 'right', rotations: n });
-    expect(dancerTurnName({ move: 'right_turn', turn: f('right', 2) })).toBe('女性ライトターン×2');
-    expect(dancerTurnName({ move: 'left_turn', turn: f('left', 1) })).toBe('女性レフトターン');
-    expect(dancerTurnName({ move: 'inside_turn', turn: f('left', 1.5) })).toBe('女性レフトターン×1½');
-    expect(dancerTurnName({ move: 'leader_turn', turn: { by: 'leader', direction: 'right', rotations: 1 } })).toBe('男性ライトターン');
-    expect(dancerTurnName({ move: 'cbl_outside_turn', turn: f('right', 1.5) })).toBe('CBL＋女性ライトターン×1½（アウトサイド）');
+    expect(dancerTurnName({ move: 'right_turn', turn: f('right', 2) })).toBe('ライトターン×2');
+    expect(dancerTurnName({ move: 'left_turn', turn: f('left', 1) })).toBe('レフトターン');
+    expect(dancerTurnName({ move: 'inside_turn', turn: f('left', 1.5) })).toBe('レフトターン×1½');
+    expect(dancerTurnName({ move: 'leader_turn', turn: { by: 'leader', direction: 'right', rotations: 1 } })).toBe('男のライトターン');
+    expect(dancerTurnName({ move: 'cbl_outside_turn', turn: f('right', 1.5) })).toBe('CBL＋アウトサイドターン×1½');
     // 向きが分からない・回らない技は元の名前のまま
     expect(dancerTurnName({ move: 'right_turn', turn: { by: 'follower', direction: null, rotations: 1 } })).toBeNull();
     expect(dancerTurnName({ move: 'cbl', turn: f('left', 0.5) })).toBeNull();
@@ -176,7 +176,7 @@ describe('choreoSheet（純関数）', () => {
     expect(s.beatSec).toBe(0.3076);
   });
 
-  it('位相が暫定（grid.provisional）なら、カウントに「?」を付け、テンポは「推定」と書く', () => {
+  it('位相が暫定（grid.provisional）なら、当て推量のカウントは出さず、テンポは「推定」と書く', () => {
     const s = parseChoreoSheet(JSON.stringify({
       routine: {
         timing: 'on2', bpm: 207, bpmSource: 'swaps', grid: { beatSec: 0.29, provisional: true },
@@ -184,7 +184,8 @@ describe('choreoSheet（純関数）', () => {
       },
     }))!;
     expect(s.header).toEqual(['On2', 'テンポ≈207（推定）']);
-    expect(s.rows.map(r => r.counts)).toEqual(['1-8?', '1-16?']);
+    expect(s.rows.map(r => r.counts)).toEqual(['', '']);
+    expect(s.rows.every(r => r.countUnknown)).toBe(true);
     expect(rowCounts(s.rows[1])).toBe(16);
   });
 
@@ -197,8 +198,8 @@ describe('choreoSheet（純関数）', () => {
   });
 
   it('同じ行で男も回ったら（leaderTurn）短い 1 行を添える。主のターンは女性', () => {
-    expect(leaderTurnLabel({ direction: 'left', rotations: 1 })).toBe('男も: 左回り1回転');
-    expect(leaderTurnLabel({ direction: null, rotations: null })).toBe('男も: 回る');
+    expect(leaderTurnLabel({ direction: 'left', rotations: 1 })).toBe('男も: レフトターン1回転');
+    expect(leaderTurnLabel({ direction: null, rotations: null })).toBe('男も: ターン');
     expect(leaderTurnLabel(null)).toBeNull();
     const s = parseChoreoSheet(JSON.stringify({
       routine: { timing: 'on2', moves: [
@@ -206,8 +207,8 @@ describe('choreoSheet（純関数）', () => {
         { start: 3, move: 'basic' },
       ] },
     }))!;
-    expect(s.rows[0].turn).toBe('女: 左回り（反時計回り）1½回転・インサイドターン');
-    expect(s.rows[0].leaderTurn).toBe('男も: 右回り1回転');
+    expect(s.rows[0].turn).toBe('女: レフトターン1½回転（反時計回り）');
+    expect(s.rows[0].leaderTurn).toBe('男も: ライトターン1回転');
     expect(s.rows[1].leaderTurn).toBeNull();
   });
 
@@ -319,17 +320,19 @@ describe('ReportModal の振付シート表示', () => {
     const third = within(rows[2]);
     expect(third.getByText('#3')).toBeInTheDocument();
     expect(third.getByText('0:14')).toBeInTheDocument();
-    expect(third.getByText('CBL＋女性レフトターン×1½（インサイド）')).toBeInTheDocument();
-    // 前の CBL で女性が右へ抜けた → この技は「男左・女右」から
-    expect(third.getByTestId('start-pos')).toHaveTextContent('男左・女右 →');
-    expect(within(rows[0]).getByTestId('start-pos')).toHaveTextContent('男右・女左 →');
+    expect(third.getByText('男の左手×女の右手で CBL＋インサイドターン×1½')).toBeInTheDocument();
+    // 前の CBL で女性が右へ抜けた → この技は男が左から
+    expect(third.getByTestId('start-pos')).toHaveTextContent('立ち位置：男が左');
+    expect(within(rows[0]).getByTestId('start-pos')).toHaveTextContent('立ち位置：男が右');
     expect(third.getByLabelText('推定')).toBeInTheDocument();
+    // カウントごとの細かい動きは押すまで畳んでおく
+    expect(third.getByText('カウントごとの動き').closest('details')).not.toHaveAttribute('open');
     expect(third.getByText('5-6-7')).toBeInTheDocument();
     expect(third.getByText('頭上で回す')).toBeInTheDocument();
     expect(third.getByText('左回り1½')).toBeInTheDocument();
-    // 回転・通る側は図の下の説明に、手は図の上の行に
-    expect(third.getByText('男の左手と女の右手 → 右手同士（握手）に持ち替え')).toBeInTheDocument();
-    expect(third.getByText('女が男の左側を通る ／ 女: 左回り（反時計回り）1½回転・インサイドターン')).toBeInTheDocument();
+    // 回転・通る側は図の下の説明に、手は見出しと「終わり」に
+    expect(third.getByTestId('end-hand')).toBeInTheDocument();
+    expect(third.getByText('女が男の左側を通る ／ 女: インサイドターン1½回転（反時計回り）')).toBeInTheDocument();
     expect(third.queryByText('3行目は出さない')).toBeNull();
     await waitFor(() => {
       expect(third.getByRole('img')).toHaveAttribute('src', `${BASE}/analysis-output/${JOB_ID}/out/move_frames/03_014.2.jpg`);
@@ -358,14 +361,14 @@ describe('ReportModal の振付シート表示', () => {
     await waitFor(() => expect(third.getAllByRole('img')).toHaveLength(5));
     const imgs = third.getAllByRole('img');
     expect(imgs[0]).toHaveAttribute('src', `${BASE}/analysis-output/${JOB_ID}/out/move_frames/03_014.2_0.jpg`);
-    expect(imgs[4]).toHaveAttribute('alt', '#3 CBL＋女性レフトターン×1½（インサイド） 5/5コマ目');
+    expect(imgs[4]).toHaveAttribute('alt', '#3 CBL＋インサイドターン×1½ 5/5コマ目');
     expect(third.getByTestId('choreo-shots')).toBeInTheDocument();
     // 見どころのコマには拍と説明（画像に焼かず文字で）
-    expect(imgs[1]).toHaveAttribute('alt', '#3 CBL＋女性レフトターン×1½（インサイド） 2/5コマ目 5拍目 通過');
+    expect(imgs[1]).toHaveAttribute('alt', '#3 CBL＋インサイドターン×1½ 2/5コマ目 5拍目 通過');
     expect(third.getAllByTestId('shot-caption')).toHaveLength(1);
     expect(third.getByTestId('shot-caption')).toHaveTextContent('5通過');
     // 上から見た図（SVG は読み上げず、下の説明を読む）
-    expect(third.getByTestId('move-diagram')).toHaveTextContent('女: 左回り（反時計回り）1½回転・インサイドターン');
+    expect(third.getByTestId('move-diagram')).toHaveTextContent('女: インサイドターン1½回転（反時計回り）');
     // 元動画が無い（カードが押せない）ときは、コマを押すと原寸を開く
     expect(imgs[1].closest('a')).toHaveAttribute('href', `${BASE}/analysis-output/${JOB_ID}/out/move_frames/03_014.2_1.jpg`);
   });
@@ -398,9 +401,9 @@ describe('ReportModal の振付シート表示', () => {
     const rows = await screen.findAllByTestId('choreo-row');
     expect(screen.queryByText(/0\.5×/)).toBeNull();
     fireEvent.click(rows[2]);
-    expect(await screen.findByText('#3 CBL＋女性レフトターン×1½（インサイド）（1-8）')).toBeInTheDocument();
+    expect(await screen.findByText('#3 CBL＋インサイドターン×1½（1-8）')).toBeInTheDocument();
     expect(screen.getByText('0.5×')).toBeInTheDocument();
-    expect(rows[2]).toHaveAttribute('aria-label', '#3 CBL＋女性レフトターン×1½（インサイド） を再生');
+    expect(rows[2]).toHaveAttribute('aria-label', '#3 CBL＋インサイドターン×1½ を再生');
     // もう一度押すと閉じる
     fireEvent.click(rows[2]);
     await waitFor(() => expect(screen.queryByText('0.5×')).toBeNull());
@@ -413,9 +416,11 @@ describe('ReportModal の振付シート表示', () => {
     expect(await screen.findByText('通し練習（#1〜#4）')).toBeInTheDocument();
     // カウントイン中は最初の技が「次」
     expect(await screen.findByTestId('practice-next')).toHaveTextContent('次: ベーシック');
-    // 速さ・クリック・声の操作。動画が無いので「動画の音」は出さない
+    // 速さの操作。動画が無いので「動画の音」は出さない
     expect(screen.getByRole('button', { name: '0.75×' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'クリック' })).toHaveAttribute('aria-pressed', 'true');
+    // カウントの音（クリック・声）は廃止
+    expect(screen.queryByRole('button', { name: 'クリック' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '声' })).toBeNull();
     expect(screen.queryByRole('button', { name: /動画$/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '再生を閉じる' }));
     await waitFor(() => expect(screen.queryByText('通し練習（#1〜#4）')).toBeNull());

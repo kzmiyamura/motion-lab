@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { loadPrefs, savePrefs, type PracticePrefs } from '../engine/practice';
 
-/** 練習の設定（速さ・クリック・声・動画の音）。端末に覚えておく */
+/** 練習の設定（速さ・動画の音）。端末に覚えておく */
 export function usePracticePrefs(): [PracticePrefs, (patch: Partial<PracticePrefs>) => void] {
   const [prefs, setPrefs] = useState<PracticePrefs>(loadPrefs);
   const update = useCallback((patch: Partial<PracticePrefs>) => {

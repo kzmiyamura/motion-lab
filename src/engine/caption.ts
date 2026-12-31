@@ -3,11 +3,11 @@ import {
   type FlipFrame, type FlipSource, type FrameSpan, type MoveWindow,
 } from './flipView';
 import { countAtTime, segIndexAt, type Timeline } from './practice';
-import { fmtRotations, type SheetRow } from './choreoSheet';
+import { fmtRotations, turnWord, type SheetRow } from './choreoSheet';
 
 /**
  * 動画・コマ画像に重ねる解説の字を決める純粋な関数（リーダー向け）。
- * 主役は「リーダーが何をするか」（steps の leader の文）。カウントの数字は位相が動画によって外れることがあるので小さく添えるだけ。
+ * 主役は「手の状態＋動き」（見出し = row.title、後半に終わりの手の状態）。細かい手の操作の文は出さない。カウントの数字は位相が動画によって外れることがあるので小さく添えるだけ。
  * ターンのある技は、回っている間だけ「どちらの手で・どっち回しか」の渦巻き矢印を重ねる。
  * 画像には焼き込まず、アプリ側の HTML/SVG で重ねる。めくり（FlipView）と技クリップ（MoveClipPlayer）が同じ関数を使う = 同じ字が出る。
  */
@@ -16,7 +16,7 @@ import { fmtRotations, type SheetRow } from './choreoSheet';
 export type SpiralInfo = {
   /** left = 反時計回り（上から見て左回り）、right = 時計回り */
   direction: 'left' | 'right';
-  /** 「男 左手で 女が左回り ×1½」 */
+  /** 「男 左手で レフトターン ×1½」 */
   label: string;
   /** 画面のどこに置くか（回る人の上半身のあたり）。分からなければ center */
   side: 'left' | 'center' | 'right';
@@ -25,7 +25,7 @@ export type SpiralInfo = {
 export type Caption = {
   /** 技の頭（最初の約 1 拍）だけ: 技名。それ以外は空 */
   headline: string;
-  /** リーダーの動作（前半 4 拍は steps[0]、後半は steps[1] の leader）。steps が無ければ空 */
+  /** 終わりの手の状態（技の後半だけ）。変わらない・分からなければ空 */
   action: string;
   /** 「2」「2&」。拍が分からなければ空（小さく添える） */
   count: string;
@@ -55,29 +55,11 @@ export function countText(count: string, faint: boolean): string {
   return count && faint ? `${count}?` : count;
 }
 
-// ─── リーダーの動作 ───
+// ─── 終わりの手の状態 ───
 
-/** 技の頭からの経過（秒）に当たる steps の行。前半 4 拍は 1 行目、後半は 2 行目（拍ごとでなく半分の粗さ＝位相が多少ずれても破綻しにくい） */
-export function leaderAction(steps: SheetRow['steps'], offsetSec: number, beatSec: number): string {
-  if (!steps.length) return '';
-  const i = Math.min(steps.length - 1, Math.max(0, Math.floor(offsetSec / (4 * beatSec) + 1e-9)));
-  return steps[i].leader.trim();
-}
-
-/** リーダーが当たり前に知っている文（「6で前へ」「2で右足を後ろへ」「ベーシック」だけ）。画面には出さない */
-const PLAIN_STEP = /^(?:[1-8]で(?:[左右]足を)?(?:前|後ろ)へ|ベーシック|その場|同じ向き)$/;
-
-export function isPlainStepText(text: string): boolean {
-  return PLAIN_STEP.test(text.trim());
-}
-
-/** 画面に出すリーダーの動作。ベーシックの行と、当たり前の足運びだけの文は空（枠も出さない） */
-export function shownAction(
-  row: Pick<SheetRow, 'steps'> & { move?: string }, offsetSec: number, beatSec: number,
-): string {
-  if (row.move === 'basic') return '';
-  const t = leaderAction(row.steps, offsetSec, beatSec);
-  return isPlainStepText(t) ? '' : t;
+/** 画面に出す手の状態: 技の後半（5 拍目から）に「終わり：両手クロス（左手が上）」。入りの手は見出し（title）に出る */
+export function shownAction(row: Pick<SheetRow, 'endHand'>, offsetSec: number, beatSec: number): string {
+  return row.endHand && offsetSec >= 4 * beatSec - 1e-9 ? row.endHand : '';
 }
 
 // ─── 小さな説明 ───
@@ -126,28 +108,26 @@ export function turnRange(
   return [Math.max(s, win.start), win.end > win.start ? Math.min(e, win.end) : e];
 }
 
-const DIR_WORD = { left: '左回り', right: '右回り' } as const;
-
 /** 渦巻きの説明。手は男の手が先（LR = 男左×女右）。つなぎ方が分からなければ手は書かない */
 export function spiralInfo(row: Pick<SheetRow, 'diagram'> & { startCount?: number }, offsetSec: number, beatSec: number): SpiralInfo | null {
   const dg = row.diagram;
   const turn = dg?.turn;
   if (!dg || !turn || !turn.direction) return null;
   const rot = turn.rotations ? ` ×${fmtRotations(turn.rotations)}` : '';
-  const dir = DIR_WORD[turn.direction];
+  const word = turnWord(turn, dg.move);
   const first = offsetSec < sideSplitBeats(row.startCount ?? 1) * beatSec;
   const fSide = (first ? dg.followerStart : dg.followerEnd) ?? dg.followerStart ?? dg.followerEnd;
   const opposite = (s: 'left' | 'right') => (s === 'left' ? 'right' : 'left');
   let label: string;
   let side: SpiralInfo['side'] = 'center';
   if (turn.by === 'leader') {
-    label = `男が${dir}${rot}`;
+    label = `男が${word}${rot}`;
     side = fSide ? opposite(fSide) : 'center';
   } else if (turn.by === 'both') {
-    label = `2人とも${dir}${rot}`;
+    label = `2人とも${word}${rot}`;
   } else {
     const hand = dg.hold ? `男 ${HAND_OF_HOLD[dg.hold]}手で ` : '';
-    label = `${hand}女が${dir}${rot}`;
+    label = `${hand}${word}${rot}`;
     side = fSide ?? 'center';
   }
   return { direction: turn.direction, label, side };
@@ -194,9 +174,9 @@ export function flipCaption(
   const range = turnRange(row, frames, spans, win, beatSec);
   const inTurn = !!range && spanStart >= range[0] - 1e-6 && spanStart < range[1];
   return {
-    headline: isHeadlineTime(spanStart, win.start, beatSec) ? row.name : '',
+    headline: isHeadlineTime(spanStart, win.start, beatSec) ? row.title ?? row.name : '',
     action: shownAction(row, off, beatSec),
-    count: frameCount(f),
+    count: row.countUnknown ? '' : frameCount(f),
     label: keyLabel(frameLabel(f, capIdx, row.startPos)),
     faint: isUncertainRow(row),
     spiral: inTurn ? spiralInfo(row, off, beatSec) : null,
@@ -214,12 +194,12 @@ export function clipCaption(
   const si = segIndexAt(tl, t);
   if (si < 0) {
     // 技の外（カウントインなど）: カウントの数字だけ
-    return { ...EMPTY_CAPTION, count: String(countAtTime(tl, t)) };
+    return { ...EMPTY_CAPTION, count: rows?.some(r => r.countUnknown) ? '' : String(countAtTime(tl, t)) };
   }
   const seg = tl.segs[si];
   const row = rows?.find(r => r.index === seg.index);
   const faint = row ? isUncertainRow(row) : false;
-  const headline = isHeadlineTime(t, seg.start, tl.beatSec) ? (row?.name ?? seg.name) : '';
+  const headline = isHeadlineTime(t, seg.start, tl.beatSec) ? (row?.title ?? row?.name ?? seg.name) : '';
   const src = flips?.get(seg.index);
   if (src && src.kind === 'flip' && src.frames.length > 0 && row) {
     const win = moveWindow({ start: seg.start, end: seg.end, counts: row.counts, beats: row.beats }, tl.beatSec);
@@ -242,7 +222,7 @@ export function clipCaption(
   return {
     headline,
     action: row ? shownAction(row, off, tl.beatSec) : '',
-    count: String(n),
+    count: row?.countUnknown ? '' : String(n),
     label: '',
     faint,
     spiral: row && inTurn ? spiralInfo(row, off, tl.beatSec) : null,

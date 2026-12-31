@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { ChoreoSheetData, SheetRow } from '../engine/choreoSheet';
 import { buildTimeline, gridFromResultJson, type Timeline } from '../engine/practice';
-import { practiceAudio } from '../engine/practiceAudio';
 
 /** 練習の 1 回分: 1 技のループ・範囲ループ・通し練習 */
 export type PracticeSession = { kind: 'move' | 'range' | 'run'; from: number; to: number; loop: boolean; label: string };
@@ -24,7 +23,6 @@ export function usePracticeSession(sheet: ChoreoSheetData | null, resultJson: st
   const rowsByIndex = useMemo(() => new Map((sheet?.rows ?? []).map(r => [r.index, r])), [sheet]);
 
   const start = useCallback((s: PracticeSession) => {
-    practiceAudio.unlock();
     setCurrent(s.from);
     setSession(s);
   }, []);

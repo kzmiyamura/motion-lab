@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  accentOf, BeatScheduler, countAtTime, cueAt, loopStep, prerollStart, rangeOf, VirtualClock,
+  accentOf, countAtTime, cueAt, loopStep, prerollStart, rangeOf, VirtualClock,
   type Cue, type Timeline,
 } from '../engine/practice';
-import { practiceAudio } from '../engine/practiceAudio';
 import { useOnHidden, usePracticePrefs, useVideoSource } from '../hooks/usePractice';
 import { useWakeLock } from '../hooks/useWakeLock';
 import { PracticeControls } from './PracticeBar';
@@ -46,16 +45,17 @@ const nowSec = () => (typeof performance !== 'undefined' ? performance.now() : D
 /**
  * 練習プレイヤー。振付シートのカード 1 枚（その技だけ）・範囲（#3〜#6）・通し練習を同じ部品で流す。
  * - 速さ 0.5 / 0.75 / 1.0。カウント（1〜8）は動画の時刻から出すので、どの速さでもずれない
- * - カウントのクリック（On2 は 2 と 6 を強く）と、任意で声（"one, two, three … five, six, seven"）
+ * - カウントの音（クリック・声）は出さない（2026-12-31 ユーザーの指示で廃止）。動画の音は消音が既定
  * - 頭から始めるときは 4 拍のカウントイン（5, 6, 7, 8）
  * - 次の技の名前を出し、1 拍前に目立たせる
  * - 動画が無い・再生できないときは、同じ時刻の流れを内部の時計で進めてカウントとカードの光だけで練習
- * - 画面が隠れたら（ロック・別アプリ）止める。音はタップで再開（iOS は操作の中でないと鳴らない）
+ * - 画面が隠れたら（ロック・別アプリ）止める
  */
 export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, label, onClose, onCurrent, flips, rows }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const failed = useVideoSource(videoRef, src);
   const useVideo = !!src && !failed;
+  const countUnknown = !!rows?.some(r => r.countUnknown);   // 「1」の位置が分からない動画では数字を出さない
   const [prefs, setPrefs] = usePracticePrefs();
   const [playing, setPlaying] = useState(false);
   const [ended, setEnded] = useState(false);
@@ -63,7 +63,6 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
   const [loop, setLoop] = useState(initialLoop);
   const [count, setCount] = useState<number | null>(null);
   const [cue, setCue] = useState<Cue | null>(null);
-  const [audioOk, setAudioOk] = useState(true);
   // 解説の文字（技名の大見出し・カウント・足）。動画の時刻から出すので 0.5 倍速でもずれない
   const [captionsOn, setCaptionsOn] = useState(loadCaptionsOn);
   const [cap, setCap] = useState<Caption>(EMPTY_CAPTION);
@@ -86,13 +85,6 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
     return clockRef.current.time();
   }, []);
 
-  /** 音を鳴らしてよい（実際に時間が進んでいる）とき true */
-  const running = useCallback((): boolean => {
-    const v = videoRef.current;
-    if (live.current.useVideo) return !!v && !v.paused && !v.seeking && v.readyState >= 3 && pendingSeek.current === null;
-    return clockRef.current.playing;
-  }, []);
-
   const seek = useCallback((t: number) => {
     const v = videoRef.current;
     clockRef.current.seek(t);
@@ -109,9 +101,6 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
 
   const play = useCallback(() => {
     const { useVideo: uv, prefs: p } = live.current;
-    practiceAudio.unlock();
-    if (p.voice) practiceAudio.primeVoice();
-    setAudioOk(true);
     const v = videoRef.current;
     if (uv && v) {
       v.playbackRate = p.speed;
@@ -132,7 +121,6 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
   const pause = useCallback(() => {
     videoRef.current?.pause();
     clockRef.current.pause();
-    practiceAudio.silence();
     setPlaying(false);
   }, []);
 
@@ -144,7 +132,7 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
     play();
   }, [seek, play]);
 
-  // 開いたとき・範囲が変わったとき: カウントイン付きで頭から（カードを押した操作の中で開くので音も鳴る）
+  // 開いたとき・範囲が変わったとき: カウントイン付きで頭から（カードを押した操作の中で開く）
   useEffect(() => {
     // 動画・時計（外の仕組み）を動かすのが目的。再生中の印（state）はそのついで
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -169,7 +157,7 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
       else { pause(); setEnded(true); }
     };
     // ロック画面・ピクチャインピクチャ等、外から止められた
-    const onPause = () => { if (!v.ended && !v.seeking && live.current.playing) { practiceAudio.silence(); setPlaying(false); } };
+    const onPause = () => { if (!v.ended && !v.seeking && live.current.playing) setPlaying(false); };
     v.addEventListener('loadedmetadata', onMeta);
     v.addEventListener('ended', onEnded);
     v.addEventListener('pause', onPause);
@@ -200,32 +188,6 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
     const v = videoRef.current;
     if (v) v.muted = !prefs.videoSound;
   }, [prefs.videoSound]);
-  useEffect(() => {
-    if (prefs.voice) practiceAudio.primeVoice();
-    else practiceAudio.silence();
-  }, [prefs.voice]);
-
-  // カウントの音: 少し先まで予約していく
-  useEffect(() => {
-    const sched = new BeatScheduler({
-      timeline,
-      clock: {
-        mediaTime: () => (running() ? getTime() : null),
-        rate: () => live.current.prefs.speed,
-        end: () => live.current.range?.end ?? null,
-      },
-      sink: {
-        now: () => practiceAudio.now(),
-        click: (at, accent) => practiceAudio.click(at, accent),
-        speak: (c, at) => practiceAudio.speak(c, at, live.current.prefs.speed),
-      },
-      clicks: () => live.current.prefs.clicks,
-      voice: () => live.current.prefs.voice,
-    });
-    sched.start();
-    return () => sched.stop();
-  }, [timeline, running, getTime]);
-
   // 区間の終わり（ループ・おしまい）とカウント・次の技の表示（rAF で滑らかに）
   const onCurrentRef = useRef(onCurrent);
   useLayoutEffect(() => { onCurrentRef.current = onCurrent; });
@@ -235,7 +197,6 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
     let lastCount = -1;
     let lastCueKey = '';
     let lastCapKey = '';
-    let lastAudio = true;
     const tick = () => {
       const { range: r, loop: lp, playing: pl, prefs: p, timeline: tl } = live.current;
       const v = videoRef.current;
@@ -261,8 +222,6 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
           lastIdx = idx;
           onCurrentRef.current?.(idx);
         }
-        const ok = !p.clicks || !pl || practiceAudio.ready();
-        if (ok !== lastAudio) { lastAudio = ok; setAudioOk(ok); }
       }
       raf = requestAnimationFrame(tick);
     };
@@ -281,7 +240,6 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
   useWakeLock(playing);
 
   // 閉じたら声を止める
-  useEffect(() => () => practiceAudio.silence(), []);
 
   const accentClass = (n: number) => {
     const a = accentOf(n, timeline.timing);
@@ -323,7 +281,7 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
             preload="auto"
           />
         )}
-        {!useVideo && count !== null && (
+        {!useVideo && !countUnknown && count !== null && (
           <div className={styles.bigCount} aria-hidden="true">
             <span className={accentClass(count) ?? ''}>{count}</span>
           </div>
@@ -342,7 +300,7 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
             )}
           </div>
         )}
-        {count !== null && (
+        {!countUnknown && count !== null && (
           <div className={styles.count} aria-live="off">
             {Array.from({ length: 8 }, (_, i) => (
               <span key={i} className={i + 1 === count ? styles.on : accentClass(i + 1)}>
@@ -357,28 +315,17 @@ export function MoveClipPlayer({ src, timeline, from, to, loop: initialLoop, lab
         {!ended && paused === 'hidden' && (
           <button type="button" className={styles.overlayBtn} onClick={play}>止めました — ▶ 続きから</button>
         )}
-        {!ended && !paused && !audioOk && (
-          <button type="button" className={styles.audioBtn} onClick={() => { practiceAudio.unlock(); setAudioOk(true); }}>
-            🔈 タップで音を出す
-          </button>
-        )}
       </div>
       {!useVideo && src && <p className={styles.note}>動画を再生できないため、カウントだけで練習します</p>}
       <PracticeControls
         prefs={prefs}
-        onPrefs={patch => {
-          // 音・声の ON は操作の中で準備する（iOS）
-          if (patch.clicks || patch.voice) practiceAudio.unlock();
-          if (patch.voice) practiceAudio.primeVoice();
-          setPrefs(patch);
-        }}
+        onPrefs={setPrefs}
         playing={playing}
         onPlayPause={() => (playing ? pause() : ended ? restart() : play())}
         onRestart={restart}
         loop={loop}
         onLoop={v => { setLoop(v); if (v) setEnded(false); }}
         hasVideo={useVideo}
-        voiceAvailable={practiceAudio.voiceAvailable()}
       />
     </div>
   );

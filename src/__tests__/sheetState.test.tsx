@@ -111,7 +111,7 @@ describe('continuity check', () => {
       mv({ move: 'cbl', passSide: 'left', holdStart: 'LL', holdEnd: 'LL' }),
     ]);
     expect(b.warnings.map(w => w.kind)).toEqual(['hold']);
-    expect(b.warnings[0].detail).toContain('男右手×女右手');
+    expect(b.warnings[0].detail).toContain('右手同士');
   });
 
   it('flags a hold change only when both holds were seen (not on inferred / very-low-confidence rows)', () => {
@@ -228,7 +228,7 @@ describe('StateStrip', () => {
     expect(screen.getByTestId('state-start').textContent).toContain('男6');
     expect(screen.getByTestId('state-start').textContent).toContain('女12');
     expect(screen.getByTestId('state-end').textContent).toContain('同じ端');
-    expect(screen.getAllByText('男左手×女左手')).toHaveLength(2);
+    expect(screen.getAllByText('左手同士')).toHaveLength(2);
     const rot = screen.getByText('1回転');
     expect(rot.closest('[data-prov]')!.getAttribute('data-prov')).toBe('inferred');
     expect(rot.closest('[data-prov]')!.textContent).toContain('推定');

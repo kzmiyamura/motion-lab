@@ -21,8 +21,11 @@ export type RoutineMoveId =
   | 'copa' | 'hand_change' | 'wrap' | 'hammerlock' | 'shadow' | 'dip'
   | 'shine' | 'other';
 
-/** 手のつなぎ。男性の手が先（LR = 男性左手×女性右手） */
-export type RoutineHold = 'LR' | 'RR' | 'RL' | 'LL' | 'double' | 'cross' | 'closed' | 'none';
+/**
+ * 手のつなぎ。男性の手が先（LR = 男性左手×女性右手）。両手は double = 交差なし、cross_R / cross_L = 交差で男の右手 / 左手が上、
+ * cross = 交差しているが上の手が読めない、twist = 腕どうしがねじれている（engine/handState.ts）
+ */
+export type RoutineHold = 'LR' | 'RR' | 'RL' | 'LL' | 'double' | 'cross' | 'cross_R' | 'cross_L' | 'twist' | 'closed' | 'none';
 
 export type RoutineMove = {
   move: RoutineMoveId;

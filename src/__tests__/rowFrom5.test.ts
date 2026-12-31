@@ -10,9 +10,7 @@ const BEAT = 0.5;
 describe('行が 5 から始まる（5-6-7-8-1-2-3-4）', () => {
   it('countsLabel: 1 始まりは従来どおり、5 始まりの 8 カウントは「5-4」', () => {
     expect(countsLabel(1, 8)).toBe('1-8');
-    expect(countsLabel(1, 16, true)).toBe('1-16?');
     expect(countsLabel(5, 8)).toBe('5-4');
-    expect(countsLabel(5, 8, true)).toBe('5-4?');
     expect(countsLabel(5, 16)).toBe('5-4（16）');
   });
 

@@ -1,3 +1,4 @@
+import { HOLD_STATE } from './handState';
 import { effectiveSides, sidesConflictWithMove } from './noPass';
 import type { RoutineHold, RoutineMove } from './routineClip';
 
@@ -80,20 +81,11 @@ const OPEN_MOVES = new Set([
 /** 前の状態がどうであれ、終わった後は分からない（次で黙って向かい合いに戻す）技 */
 const RESET_AFTER = new Set(['shine', 'other']);
 const ONE_HAND = new Set<RoutineHold>(['LR', 'RR', 'RL', 'LL']);
-const HOLDS = new Set<RoutineHold>(['LR', 'RR', 'RL', 'LL', 'double', 'cross', 'closed', 'none']);
+const HOLDS = new Set<RoutineHold>(Object.keys(HOLD_STATE) as RoutineHold[]);
 /** これ未満の自信（数値）・doubtful の行は、部品を全部「推定」にする */
 export const VERY_LOW_CONFIDENCE = 0.3;
 
-export const HOLD_SHORT: Record<RoutineHold, string> = {
-  LR: '男左手×女右手',
-  RR: '男右手×女右手',
-  RL: '男右手×女左手',
-  LL: '男左手×女左手',
-  double: '両手',
-  cross: '両手クロス',
-  closed: 'クローズド',
-  none: '手を離す',
-};
+export const HOLD_SHORT = HOLD_STATE;
 
 export const POSITION_WORD: Record<RelPos, string> = {
   front: '正面',

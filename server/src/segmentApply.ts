@@ -14,7 +14,7 @@ export const MOVE_IDS = [
   'basic', 'cbl', 'right_turn', 'left_turn', 'inside_turn', 'outside_turn', 'cbl_inside_turn', 'cbl_outside_turn',
   'reverse_cbl', 'leader_turn', 'copa', 'hand_change', 'wrap', 'hammerlock', 'shadow', 'dip', 'shine', 'other',
 ] as const;
-export const HOLDS = ['LR', 'RR', 'RL', 'LL', 'double', 'cross', 'closed', 'none'] as const;
+export const HOLDS = ['LR', 'RR', 'RL', 'LL', 'double', 'cross', 'cross_R', 'cross_L', 'twist', 'closed', 'none'] as const;
 
 const isMove = (x: unknown): x is string => typeof x === 'string' && (MOVE_IDS as readonly string[]).includes(x);
 const isHold = (x: unknown): x is string => typeof x === 'string' && (HOLDS as readonly string[]).includes(x);

@@ -1,4 +1,5 @@
 import { effectiveSides } from './noPass';
+import { endHandLabel, HAND_CONFLICT_NOTE, handStates, HOLD_STATE, titleWithHand } from './handState';
 import { MOVE_LABEL, type RoutineHold, type RoutineMove, type RoutineMoveId } from './routineClip';
 
 /**
@@ -31,17 +32,25 @@ export type SheetRow = {
   move?: string;
   /** 人が映像で確かめた位相（grid.phaseSource / downbeatSource が manual）。カウントの「?」を出さない */
   phaseConfirmed?: boolean;
+  /** カウントの「1」の位置が分からない動画（無音で推定だけ）。当て推量の数字・足は出さない（counts も空） */
+  countUnknown?: boolean;
   /** 行のカウント数（8 / 16…）。無ければ counts の文字から読む */
   beats?: number;
   name: string;
-  /** 技の頭の立ち位置（動画の画面の左右そのまま）: 「男右・女左」。分からなければ null */
+  /** 見出し: 手の状態＋動き（「両手クロス（右手が上）で ライトターン」）。手が分からなければ name と同じ */
+  title?: string;
+  /** 終わりの手の状態（「終わり：両手クロス（左手が上）」）。入りと同じ・分からなければ null */
+  endHand?: string | null;
+  /** 手の状態と回転が規則に合わないときの注意 */
+  handNote?: string | null;
+  /** 技の頭の立ち位置（動画の画面の左右そのまま）: 「立ち位置：男が右」。分からなければ null */
   startPos: string | null;
   steps: SheetStep[];
-  /** 例: 右手同士（握手）でつなぐ / 左手同士 → 右手同士に持ち替え */
+  /** 例: 右手同士 / 左手同士 → 右手同士 */
   hold: string | null;
-  /** 例: 女が左回り1½回転 */
+  /** 例: 女: レフトターン1½回転（反時計回り） */
   turn: string | null;
-  /** 同じ行で男も回ったときの短い 1 行（例: 男も: 左回り1回転）。無ければ null */
+  /** 同じ行で男も回ったときの短い 1 行（例: 男も: レフトターン1回転）。無ければ null */
   leaderTurn: string | null;
   /** 例: 女が男の左側を通る */
   pass: string | null;
@@ -52,11 +61,10 @@ export type SheetRow = {
 };
 
 /** カウント範囲の文字。start=1 は「1-8」、start=5 の 8 カウントは「5-4」、16 カウントは「5-4（16）」 */
-export function countsLabel(startCount: number, counts: number, provisional = false): string {
-  const q = provisional ? '?' : '';
-  if (startCount === 1) return `1-${counts}${q}`;
+export function countsLabel(startCount: number, counts: number): string {
+  if (startCount === 1) return `1-${counts}`;
   const last = ((startCount - 1 + counts - 1) % 8) + 1;
-  return counts > 8 ? `${startCount}-${last}（${counts}）${q}` : `${startCount}-${last}${q}`;
+  return counts > 8 ? `${startCount}-${last}（${counts}）` : `${startCount}-${last}`;
 }
 
 export type ChoreoSheetData = {
@@ -67,17 +75,6 @@ export type ChoreoSheetData = {
   legend: string;
   /** 1拍の秒数（動画をカウント付きで流すのに使う）。分からなければ null */
   beatSec: number | null;
-};
-
-const HOLD_WORD: Record<RoutineHold, string> = {
-  LR: '男の左手と女の右手',
-  RR: '右手同士（握手）',
-  RL: '男の右手と女の左手',
-  LL: '左手同士',
-  double: '両手',
-  cross: '両手をクロス',
-  closed: 'クローズド（組む）',
-  none: '手を離す',
 };
 
 const LOW_CONFIDENCE = 0.4;
@@ -96,14 +93,11 @@ export function fmtRotations(n: number): string {
   return whole === 0 ? (frac || '0') : `${whole}${frac}`;
 }
 
-/** 手のつなぎを普通の言葉で（変わるときは「A → B に持ち替え」） */
+/** 手の状態（変わるときは「A → B」。ターンで交差が変わることもあるので「持ち替え」とは書かない） */
 export function holdLabel(start?: RoutineHold | null, end?: RoutineHold | null): string | null {
-  const a = start ? HOLD_WORD[start] ?? null : null;
-  const b = end ? HOLD_WORD[end] ?? null : null;
-  if (a && b && a !== b) return end === 'none' ? `${a} → 手を離す` : `${a} → ${b}に持ち替え`;
-  const one = a ?? b;
-  if (!one) return null;
-  return one === HOLD_WORD.none ? one : `${one}でつなぐ`;
+  const a = start ? HOLD_STATE[start] ?? null : null;
+  const b = end ? HOLD_STATE[end] ?? null : null;
+  return a && b && a !== b ? `${a} → ${b}` : a ?? b;
 }
 
 /**
@@ -113,7 +107,7 @@ export function holdLabel(start?: RoutineHold | null, end?: RoutineHold | null):
  * 変わっても同じ）。サルサの主流（Dance Dojo）の呼び方で、腕の通り道で呼ぶ流儀は少数派
  * （docs/salsa-knowledge/on2-timing-and-terms.md §3）。流派で揺れるので左回り/右回りを主に書き、名前は添えるだけ
  */
-export const TURN_LEGEND = '回る向きは回る人自身から見て（右回り＝上から見て時計回り）。女性の左回り＝インサイド、右回り＝アウトサイド（つなぐ手に関係なく）';
+export const TURN_LEGEND = 'ライトターン＝回る人自身の右回り（上から見て時計回り）。CBL に付くときは、女性の左回り＝インサイド、右回り＝アウトサイド。クロスの「右手が上」は男の右手';
 
 type TurnLike = NonNullable<RoutineMove['turn']> & { kind?: 'inside' | 'outside' | null };
 export type TurnKind = 'inside' | 'outside';
@@ -123,39 +117,48 @@ export type TurnKind = 'inside' | 'outside';
  * つなぐ手は見ない（以前のサーバーが女性の左手のとき逆にして付けた turn.kind も、向きがあれば向きで決め直す）。
  * 向きが分からなければサーバーの turn.kind、それも無ければ null。引数の手は呼び出し側の互換のため残す
  */
-export function turnKind(turn: TurnLike | null | undefined, _holdStart?: RoutineHold | null, _holdEnd?: RoutineHold | null): TurnKind | null {
+export function turnKind(turn: { by: string; direction?: 'left' | 'right' | null; kind?: TurnKind | null } | null | undefined, _holdStart?: RoutineHold | null, _holdEnd?: RoutineHold | null): TurnKind | null {
   if (!turn || (turn.by !== 'follower' && turn.by !== 'both')) return null;
   if (turn.direction === 'left') return 'inside';
   if (turn.direction === 'right') return 'outside';
   return turn.kind === 'inside' || turn.kind === 'outside' ? turn.kind : null;
 }
 
-const DIR_LONG = { right: '右回り（時計回り）', left: '左回り（反時計回り）' } as const;
+const DIR_CLOCK = { right: '時計回り', left: '反時計回り' } as const;
 const KIND_WORD: Record<TurnKind, string> = { inside: 'インサイドターン', outside: 'アウトサイドターン' };
+const TURN_WORD = { right: 'ライトターン', left: 'レフトターン' } as const;
+/** 女性が反対側へ抜ける技（sheetState の CBL_MOVES と同じ） */
+const PASS_MOVES = new Set(['cbl', 'cbl_inside_turn', 'cbl_outside_turn', 'reverse_cbl']);
 
 /**
- * 回転を普通の言葉で。誰が回るかを必ず書き、回る向きを主に、女性はインサイド/アウトサイドを後ろに添える:
- * 「女: 左回り（反時計回り）1½回転・インサイドターン」「男: 右回り（時計回り）1回転」
+ * ターンの呼び方（ユーザーと決めた言い方）: 単独なら回る人自身の向きでライトターン/レフトターン、
+ * CBL に付く女性のターンはインサイドターン/アウトサイドターン。向きが分からなければ「ターン」
  */
-export function turnLabel(turn: TurnLike | null | undefined, holdStart?: RoutineHold | null, holdEnd?: RoutineHold | null): string | null {
-  if (!turn) return null;
-  const who = turn.by === 'leader' ? '男' : turn.by === 'both' ? '2人とも' : '女';
-  const n = typeof turn.rotations === 'number' && turn.rotations > 0 ? `${fmtRotations(turn.rotations)}回転` : '回る';
-  const d = turn.direction === 'left' || turn.direction === 'right' ? turn.direction : null;
-  const kind = turnKind(turn, holdStart, holdEnd);
-  return `${who}: ${d ? DIR_LONG[d] : ''}${n}${kind ? `・${KIND_WORD[kind]}` : ''}`;
+export function turnWord(turn: { by: string; direction?: 'left' | 'right' | null; kind?: TurnKind | null }, move?: unknown): string {
+  if (PASS_MOVES.has(String(move))) {
+    const kind = turnKind(turn);
+    if (kind) return KIND_WORD[kind];
+  }
+  return turn.direction === 'left' || turn.direction === 'right' ? TURN_WORD[turn.direction] : 'ターン';
 }
 
-const DIR_SHORT = { right: '右回り', left: '左回り' } as const;
+/** 回転の説明: 「女: ライトターン3回転（時計回り）」「女: インサイドターン1½回転（反時計回り）」 */
+export function turnLabel(turn: TurnLike | null | undefined, move?: unknown): string | null {
+  if (!turn) return null;
+  const who = turn.by === 'leader' ? '男' : turn.by === 'both' ? '2人とも' : '女';
+  const n = typeof turn.rotations === 'number' && turn.rotations > 0 ? `${fmtRotations(turn.rotations)}回転` : '';
+  const d = turn.direction === 'left' || turn.direction === 'right' ? `（${DIR_CLOCK[turn.direction]}）` : '';
+  return `${who}: ${turnWord(turn, move)}${n}${d}`;
+}
 
 /**
- * 同じ行で男も回ったとき（routine.moves[].leaderTurn）の短い 1 行: 「男も: 左回り1回転」。
+ * 同じ行で男も回ったとき（routine.moves[].leaderTurn）の短い 1 行: 「男も: レフトターン1回転」。
  * 行の主のターン（turn）は女性のターンで、男のターンはこちらに添える
  */
 export function leaderTurnLabel(lt: RoutineMove['leaderTurn']): string | null {
   if (!lt || typeof lt !== 'object') return null;
-  const d = lt.direction === 'left' || lt.direction === 'right' ? DIR_SHORT[lt.direction] : '';
-  const n = typeof lt.rotations === 'number' && lt.rotations > 0 ? `${fmtRotations(lt.rotations)}回転` : '回る';
+  const d = lt.direction === 'left' || lt.direction === 'right' ? TURN_WORD[lt.direction] : 'ターン';
+  const n = typeof lt.rotations === 'number' && lt.rotations > 0 ? `${fmtRotations(lt.rotations)}回転` : '';
   return `男も: ${d}${n}`;
 }
 
@@ -183,7 +186,7 @@ export type MoveDiagramData = {
   followerStart: 'left' | 'right' | null;
   followerEnd: 'left' | 'right' | null;
   pass: 'left' | 'right' | 'return' | null;
-  turn: { by: 'leader' | 'follower' | 'both'; direction: 'left' | 'right' | null; rotations: number | null; kind: TurnKind | null } | null;
+  turn: { by: 'leader' | 'follower' | 'both'; direction: 'left' | 'right' | null; rotations: number | null; kind: TurnKind | null; word?: string } | null;
   /** つないでいる手（男の手が先: LR = 男左×女右）。片手のときだけ */
   hold: 'LR' | 'RR' | 'RL' | 'LL' | null;
   /** 図の下に出す説明（回転は turnLabel と同じ言い方） */
@@ -208,9 +211,10 @@ export function diagramFor(m: RoutineMove & { sides?: MoveSides | null }): MoveD
     direction: t.direction === 'left' || t.direction === 'right' ? t.direction : null,
     rotations: typeof t.rotations === 'number' && t.rotations > 0 ? t.rotations : null,
     kind: turnKind(t, m.holdStart, m.holdEnd),
+    word: turnWord(t, m.move),
   } : null;
   const oneHand = (h?: RoutineHold | null) => (h === 'LR' || h === 'RR' || h === 'RL' || h === 'LL' ? h : null);
-  const parts = [passLabel(pass, sides), turnLabel(t, m.holdStart, m.holdEnd)].filter(Boolean);
+  const parts = [passLabel(pass, sides), turnLabel(t, m.move)].filter(Boolean);
   return {
     move: String(m.move ?? ''), followerStart: fs, followerEnd: fe, pass, turn,
     hold: oneHand(m.holdStart) ?? oneHand(m.holdEnd),
@@ -218,18 +222,15 @@ export function diagramFor(m: RoutineMove & { sides?: MoveSides | null }): MoveD
   };
 }
 
-/** 立ち位置（画面の左右。女性の側から）: left → 「男右・女左」 */
+/** 立ち位置（画面の左右。女性の側から）: left → 「立ち位置：男が右」。「男右」だけだと手のことに読めるので言葉を付ける */
 export function startPosLabel(followerSide: 'left' | 'right' | null): string | null {
-  if (followerSide === 'left') return '男右・女左';
-  if (followerSide === 'right') return '男左・女右';
+  if (followerSide === 'left') return '立ち位置：男が右';
+  if (followerSide === 'right') return '立ち位置：男が左';
   return null;
 }
 
-/** 女性が反対側へ抜ける技（sheetState の CBL_MOVES と同じ） */
-const PASS_MOVES = new Set(['cbl', 'cbl_inside_turn', 'cbl_outside_turn', 'reverse_cbl']);
-const TURN_EN = { right: 'ライト', left: 'レフト' } as const;
 const IN_PLACE_TURNS = new Set(['right_turn', 'left_turn', 'inside_turn', 'outside_turn']);
-const KIND_SHORT: Record<TurnKind, string> = { inside: 'インサイド', outside: 'アウトサイド' };
+const CBL_TURNS: Record<string, string> = { cbl_inside_turn: 'CBL', cbl_outside_turn: 'CBL', reverse_cbl: '逆CBL' };
 
 /** 技名の回転数（1 回は付けない）: 2 → 「×2」、1.5 → 「×1½」（サーバーの rot_suffix と同じ） */
 function rotSuffix(n: unknown): string {
@@ -237,27 +238,20 @@ function rotSuffix(n: unknown): string {
 }
 
 /**
- * 回る技の名前をダンサーの言い方で: 「女性ライトターン×2」「男性レフトターン」「CBL＋女性レフトターン×1½（インサイド）」。
- * ライト/レフト = 回る人自身の右/左（上から見て時計回り = ライト。turn.direction と同じ決まり）。
- * インサイド/アウトサイドは今まで名前に出ていた CBL＋ターンだけ添える。向きが分からない・回る技でなければ null（元の名前のまま）
+ * 回る技の名前をダンサーの言い方で: 「ライトターン×2」「男のライトターン」「CBL＋インサイドターン×1½」（呼び方は turnWord）。
+ * 向きが分からない・回る技でなければ null（元の名前のまま）
  */
 export function dancerTurnName(m: Pick<RoutineMove, 'move' | 'turn' | 'holdStart' | 'holdEnd'>): string | null {
   const t = m.turn as TurnLike | null | undefined;
-  if (!t || typeof t !== 'object') return null;
-  const d = t.direction === 'left' || t.direction === 'right' ? t.direction : null;
-  if (!d) return null;
+  if (!t || typeof t !== 'object' || (t.direction !== 'left' && t.direction !== 'right')) return null;
   const n = rotSuffix(t.rotations);
   const move = String(m.move);
+  const inPlace = IN_PLACE_TURNS.has(move);
   if (move === 'leader_turn' || t.by === 'leader') {
-    return move === 'leader_turn' || IN_PLACE_TURNS.has(move) ? `男性${TURN_EN[d]}ターン${n}` : null;
+    return move === 'leader_turn' || inPlace ? `男の${TURN_WORD[t.direction]}${n}` : null;
   }
-  const who = t.by === 'both' ? '2人で' : '女性';
-  if (IN_PLACE_TURNS.has(move)) return `${who}${TURN_EN[d]}ターン${n}`;
-  if (move === 'cbl_inside_turn' || move === 'cbl_outside_turn') {
-    const kind = turnKind(t, m.holdStart, m.holdEnd);
-    return `CBL＋${who}${TURN_EN[d]}ターン${n}${kind ? `（${KIND_SHORT[kind]}）` : ''}`;
-  }
-  return null;
+  if (inPlace) return `${t.by === 'both' ? '2人で' : ''}${TURN_WORD[t.direction]}${n}`;
+  return CBL_TURNS[move] ? `${CBL_TURNS[move]}＋${turnWord(t, move)}${n}` : null;
 }
 
 function isUncertain(m: RoutineMove, rawName: string): boolean {
@@ -304,7 +298,7 @@ export function parseChoreoSheet(resultJson: string | null): ChoreoSheetData | n
   header.push(timing === 'on1' ? 'On1' : 'On2');
   const bpm = d.routine?.bpm ?? d.beatGrid?.bpm;
   const hasBpm = typeof bpm === 'number' && bpm > 0;
-  // 位相を確定できず暫定の格子を使ったとき（無音で入れ替わりが少ない動画。grid.provisional）は、カウントに「?」を付ける
+  // 位相を確定できず暫定の格子を使ったとき（無音で入れ替わりが少ない動画。grid.provisional）は、「1」の位置が当て推量なのでカウントを出さない
   const phaseConfirmed = d.routine?.grid?.phaseSource === 'manual' || d.routine?.grid?.downbeatSource === 'manual';
   const provisional = d.routine?.grid?.provisional === true && !phaseConfirmed;
   if (hasBpm) header.push(d.routine?.bpmSource === 'routine' || provisional ? `テンポ≈${Math.round(bpm)}（推定）` : `BPM ${Math.round(bpm)}`);
@@ -342,25 +336,31 @@ export function parseChoreoSheet(resultJson: string | null): ChoreoSheetData | n
       if (next?.start !== undefined && next.start > start) end = next.start;
       else if (beatSec) end = start + counts * beatSec;
     }
+    const name = dancerTurnName(m) ?? rawName.replace(/\s*[?？]$/, '');
+    const hands = handStates(m);
     rows.push({
       index,
       no: index + 1,
       start,
       end,
       time: start === null ? '' : fmtClock(start),
-      counts: countsLabel(startCount, counts, provisional),
+      counts: provisional ? '' : countsLabel(startCount, counts),
       startCount,
       beats: counts,
       move: typeof m.move === 'string' ? m.move : undefined,
       ...(phaseConfirmed ? { phaseConfirmed: true } : {}),
-      name: dancerTurnName(m) ?? rawName.replace(/\s*[?？]$/, ''),
+      ...(provisional ? { countUnknown: true } : {}),
+      name,
+      title: titleWithHand(name, m.move, hands.start),
+      endHand: endHandLabel(hands),
+      handNote: hands.conflict ? HAND_CONFLICT_NOTE : null,
       startPos,
-      steps: parseSteps(m.steps),
-      hold: holdLabel(m.holdStart, m.holdEnd),
-      turn: turnLabel(m.turn, m.holdStart, m.holdEnd),
+      steps: provisional ? [] : parseSteps(m.steps),   // 「2で…」の数字も当て推量になる
+      hold: holdLabel(hands.start, hands.end),
+      turn: turnLabel(m.turn, m.move),
       leaderTurn: leaderTurnLabel(m.leaderTurn),
       pass: passLabel(m.passSide, sidesEff),
-      uncertain: isUncertain(m, rawName),
+      uncertain: isUncertain(m, rawName) || hands.conflict,
       diagram: diagramFor(m),
     });
   });

@@ -1200,7 +1200,7 @@ CV_HOLD = {   # analyze_pair の hold（日本語）→ routine の語彙（男�
     "リーダー右手×フォロワー左手": "RL", "リーダー左手×フォロワー左手": "LL",
 }
 STANDARD_HOLD = {"L": "LR", "R": "RL"}   # 男が上げた手 → 普通のつなぎ（男の左手×女の右手 / 男の右手×女の左手）
-NON_STANDARD_HOLDS = {"RR", "LL", "cross"}   # 同じ側の手どうし（右手×右手・左手×左手）とクロス
+NON_STANDARD_HOLDS = {"RR", "LL", "cross", "cross_R", "cross_L", "twist"}   # 同じ側の手どうし（右手×右手・左手×左手）とクロス
 
 
 def cv_holds(summary, t0, t1):

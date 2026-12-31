@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clipCaption, countText, flipCaption, isPlainStepText, isUncertainRow, shownAction } from '../engine/caption';
+import { clipCaption, countText, flipCaption, isUncertainRow, shownAction } from '../engine/caption';
 import { frameSpans, moveWindow, type FlipFrame, type FlipSource } from '../engine/flipView';
 import { parseChoreoSheet, type SheetRow } from '../engine/choreoSheet';
 import type { Timeline } from '../engine/practice';
@@ -13,11 +13,6 @@ const row = (over: Partial<SheetRow> = {}): SheetRow => ({
 const frames: FlipFrame[] = [{ url: 'a', t: 10, count: 1 }, { url: 'b', t: 11, count: 3 }];
 
 describe('当たり前の足運びは解説に出さない', () => {
-  it('isPlainStepText: 前へ/後ろへだけの文は当たり前。技の動きは残す', () => {
-    for (const t of ['6で前へ', '2で右足を後ろへ', '6で左足を前へ', 'ベーシック', 'その場']) expect(isPlainStepText(t)).toBe(true);
-    for (const t of ['5で向き直り6で前へ・7で左へ開き始める', '手を持ち替える', '2で男の左側を通り3で½回る', '']) expect(isPlainStepText(t)).toBe(false);
-  });
-
   it('ベーシックの行は動作が空（枠も出ない）。数字は残る', () => {
     const r = row({ move: 'basic' });
     expect(shownAction(r, 0, BEAT)).toBe('');
@@ -28,10 +23,10 @@ describe('当たり前の足運びは解説に出さない', () => {
     expect(c.count).toBe('3');
   });
 
-  it('ベーシックでない行でも、前半が「6で前へ」だけなら空、本体の文は出る', () => {
+  it('ベーシックでない行でも、カウントごとの細かい動きは出さない', () => {
     const r = row({ move: 'hand_change', steps: [{ count: '5-6-7', leader: '6で前へ', follower: '6で後ろへ' }, { count: '1-2-3', leader: '手を持ち替える', follower: '2で前へ' }] });
     expect(shownAction(r, 0, BEAT)).toBe('');
-    expect(shownAction(r, 4 * BEAT, BEAT)).toBe('手を持ち替える');
+    expect(shownAction(r, 4 * BEAT, BEAT)).toBe('');
   });
 
   it('clipCaption も同じ（flip あり・なし）', () => {
@@ -59,7 +54,7 @@ describe('カウントの「?」', () => {
     const manual = parseChoreoSheet(json({ provisional: true, phaseSource: 'manual' }))!.rows[0];
     expect(manual).toMatchObject({ counts: '5-4', phaseConfirmed: true, move: 'basic' });
     const auto = parseChoreoSheet(json({ provisional: true }))!.rows[0];
-    expect(auto.counts).toBe('5-4?');
+    expect(auto).toMatchObject({ counts: '', countUnknown: true, steps: [] });
     expect(auto.phaseConfirmed).toBeUndefined();
   });
 });

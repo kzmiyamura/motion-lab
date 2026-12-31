@@ -9,7 +9,7 @@ import styles from './StateStrip.module.css';
 /**
  * カードの「始 → 終」の状態の帯（engine/sheetState.ts）。文字は最小限にして、
  * 向きは小さな時計（12 時 = ルーティンの頭で男が向いていた向き。青 = 男・ピンク = 女の向く方向）、
- * 手は小さな記号＋「男左手×女右手」、見えたものは実線のチップ・推定は点線のチップに「推定」。
+ * 手は小さな記号＋「男の左手×女の右手」、見えたものは実線のチップ・推定は点線のチップに「推定」。
  */
 
 const BLUE = '#0066ff', PINK = '#d1009f';
@@ -41,7 +41,7 @@ export function HoldIcon({ hold }: { hold: RoutineHold }) {
   const link = (() => {
     switch (hold) {
       case 'double': return <><line x1={4} y1={3} x2={14} y2={3} /><line x1={4} y1={7} x2={14} y2={7} /></>;
-      case 'cross': return <><line x1={4} y1={2} x2={14} y2={8} /><line x1={4} y1={8} x2={14} y2={2} /></>;
+      case 'cross': case 'cross_R': case 'cross_L': case 'twist': return <><line x1={4} y1={2} x2={14} y2={8} /><line x1={4} y1={8} x2={14} y2={2} /></>;
       case 'closed': return <path d="M4 5 Q9 -1 14 5 Q9 11 4 5" fill="none" />;
       case 'none': return null;
       default: return <line x1={4} y1={5} x2={14} y2={5} />;

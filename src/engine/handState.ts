@@ -63,8 +63,8 @@ export function handStates(m: Pick<RoutineMove, 'move' | 'turn' | 'holdStart' | 
   return { start, end, conflict: after !== end };
 }
 
-/** 技名に手の状態がもう入っている（「クローズドでベーシック」等） */
-const NAME_HAS_HAND = /クローズド|両手|片手|クロス(?!ボディ)|手を離|手をつな|右手|左手|持ち替え/;
+/** 技名に手の状態がもう入っている（「クローズドでベーシック」「組んだまま揺れる」等） */
+const NAME_HAS_HAND = /クローズド|組んだまま|両手|片手|クロス(?!ボディ)|手を離|手をつな|右手|左手|持ち替え/;
 /** 手をつながない・手の状態を付けても意味の無い技 */
 const NO_HAND_MOVES = new Set(['shine', 'hand_change']);
 

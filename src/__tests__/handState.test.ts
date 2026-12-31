@@ -64,6 +64,7 @@ describe('書き方: 手の状態＋動き', () => {
   it('手が分からなければ技名だけ。技名に手が入っていれば重ねない', () => {
     expect(titleWithHand('CBL', 'cbl', null)).toBe('CBL');
     expect(titleWithHand('クローズドでベーシック', 'basic', 'closed')).toBe('クローズドでベーシック');
+    expect(titleWithHand('組んだまま揺れる', 'other', 'closed')).toBe('組んだまま揺れる');
     expect(titleWithHand('クロスボディリード', 'cbl', 'LR')).toBe('男の左手×女の右手で クロスボディリード');
     expect(titleWithHand('ベーシック', 'basic', 'none')).toBe('手を離して ベーシック');
     expect(titleWithHand('シャイン', 'shine', 'none')).toBe('シャイン');

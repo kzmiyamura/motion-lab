@@ -1,5 +1,6 @@
 import { effectiveSides } from './noPass';
 import { endHandLabel, HAND_CONFLICT_NOTE, handStates, HOLD_STATE, titleWithHand } from './handState';
+import { plainMove } from './plainMove';
 import { MOVE_LABEL, type RoutineHold, type RoutineMove, type RoutineMoveId } from './routineClip';
 
 /**
@@ -41,6 +42,8 @@ export type SheetRow = {
   title?: string;
   /** 終わりの手の状態（「終わり：両手クロス（左手が上）」）。入りと同じ・分からなければ null */
   endHand?: string | null;
+  /** ふつうの言葉で書く行（plainMove.ts）の、手の文。これがある行は記号の多い状態の帯などを出さない */
+  plainHands?: string;
   /** 手の状態と回転が規則に合わないときの注意 */
   handNote?: string | null;
   /** 技の頭の立ち位置（動画の画面の左右そのまま）: 「立ち位置：男が右」。分からなければ null */
@@ -186,7 +189,7 @@ export type MoveDiagramData = {
   followerStart: 'left' | 'right' | null;
   followerEnd: 'left' | 'right' | null;
   pass: 'left' | 'right' | 'return' | null;
-  turn: { by: 'leader' | 'follower' | 'both'; direction: 'left' | 'right' | null; rotations: number | null; kind: TurnKind | null; word?: string } | null;
+  turn: { by: 'leader' | 'follower' | 'both'; direction: 'left' | 'right' | null; rotations: number | null; kind: TurnKind | null; word?: string; /** ふつうの言葉の行: 図と渦巻きに出す文（「女性が右に、たぶん2回転」） */ plain?: string } | null;
   /** つないでいる手（男の手が先: LR = 男左×女右）。片手のときだけ */
   hold: 'LR' | 'RR' | 'RL' | 'LL' | null;
   /** 図の下に出す説明（回転は turnLabel と同じ言い方） */
@@ -338,6 +341,9 @@ export function parseChoreoSheet(resultJson: string | null): ChoreoSheetData | n
     }
     const name = dancerTurnName(m) ?? rawName.replace(/\s*[?？]$/, '');
     const hands = handStates(m);
+    const plain = plainMove(m);
+    const diagram = diagramFor(m);
+    if (plain && diagram?.turn) { diagram.turn.plain = plain.move; diagram.caption = ''; }
     rows.push({
       index,
       no: index + 1,
@@ -350,18 +356,19 @@ export function parseChoreoSheet(resultJson: string | null): ChoreoSheetData | n
       move: typeof m.move === 'string' ? m.move : undefined,
       ...(phaseConfirmed ? { phaseConfirmed: true } : {}),
       ...(provisional ? { countUnknown: true } : {}),
-      name,
-      title: titleWithHand(name, m.move, hands.start),
-      endHand: endHandLabel(hands),
+      name: plain?.move ?? name,
+      title: plain?.move ?? titleWithHand(name, m.move, hands.start),
+      endHand: plain ? null : endHandLabel(hands),
+      ...(plain ? { plainHands: plain.hands } : {}),
       handNote: hands.conflict ? HAND_CONFLICT_NOTE : null,
       startPos,
       steps: provisional ? [] : parseSteps(m.steps),   // 「2で…」の数字も当て推量になる
-      hold: holdLabel(hands.start, hands.end),
+      hold: plain?.hands ?? holdLabel(hands.start, hands.end),
       turn: turnLabel(m.turn, m.move),
       leaderTurn: leaderTurnLabel(m.leaderTurn),
       pass: passLabel(m.passSide, sidesEff),
-      uncertain: isUncertain(m, rawName) || hands.conflict,
-      diagram: diagramFor(m),
+      uncertain: !plain && (isUncertain(m, rawName) || hands.conflict),   // ふつうの言葉の行は文の中の「たぶん」で伝える
+      diagram,
     });
   });
   return rows.length ? { header, rows, beatSec, legend: TURN_LEGEND } : null;

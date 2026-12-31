@@ -113,7 +113,7 @@ export function MoveDiagram({ data }: { data: MoveDiagramData }) {
             <text x={turner.x < 60 ? 4 : turner.x > W - 60 ? W - 4 : turner.x} y={Y + R + 20}
               textAnchor={turner.x < 60 ? 'start' : turner.x > W - 60 ? 'end' : 'middle'}
               fontSize={9.5} fontWeight={700} fill={turner.color}>
-              {`${word}${rot}`}
+              {turn!.plain ?? `${word}${rot}`}
             </text>
           </g>
         )}

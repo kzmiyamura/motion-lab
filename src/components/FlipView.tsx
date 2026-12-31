@@ -278,6 +278,7 @@ function MovePage({ row }: { row: SheetRow }) {
         {row.title ?? row.name}
         {row.uncertain && <span className={sheetStyles.q} title="推定を含む（自信が低い）" aria-label="推定">?</span>}
       </h2>
+      {row.plainHands && <p className={sheetStyles.plainHands} data-testid="plain-hands">{row.plainHands}</p>}
       {row.endHand && <p className={sheetStyles.endHand} data-testid="end-hand">{row.endHand}</p>}
       {row.handNote && <p className={styles.facts}>⚠ {row.handNote}</p>}
       {row.startPos && <p className={styles.facts} data-testid="start-pos">{row.startPos}</p>}

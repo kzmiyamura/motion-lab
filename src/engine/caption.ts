@@ -130,6 +130,7 @@ export function spiralInfo(row: Pick<SheetRow, 'diagram'> & { startCount?: numbe
     label = `${hand}${word}${rot}`;
     side = fSide ?? 'center';
   }
+  if (turn.plain) label = turn.plain;
   return { direction: turn.direction, label, side };
 }
 

@@ -178,7 +178,7 @@ export function ChoreoSheet({
               aria-label={playable ? `#${row.no} ${row.name} を再生` : undefined}
               onKeyDown={playable ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPlay!(row); } } : undefined}
             >
-              {states?.[row.index] && <ContinuityMark warnings={states[row.index]!.warnings} />}
+              {!row.plainHands && states?.[row.index] && <ContinuityMark warnings={states[row.index]!.warnings} />}
               <div className={styles.head}>
                 <span className={styles.no}>#{row.no}</span>
                 {row.time && <span className={styles.time}>{row.time}</span>}
@@ -191,10 +191,11 @@ export function ChoreoSheet({
                   <span className={styles.q} title="推定を含む（自信が低い）" aria-label="推定">?</span>
                 )}
               </p>
+              {row.plainHands && <p className={styles.plainHands} data-testid="plain-hands">{row.plainHands}</p>}
               {row.endHand && <p className={styles.endHand} data-testid="end-hand">{row.endHand}</p>}
               {row.handNote && <p className={styles.facts}>⚠ {row.handNote}</p>}
               {row.startPos && <p className={styles.facts} data-testid="start-pos">{row.startPos}</p>}
-              {states?.[row.index] && <StateStrip state={states[row.index]!} />}
+              {!row.plainHands && states?.[row.index] && <StateStrip state={states[row.index]!} />}
               {/* 手は見出し、回転・通る側は図の下の説明に出る */}
               {!row.diagram && (row.turn || row.pass) && (
                 <p className={styles.facts}>{[row.turn, row.pass].filter(Boolean).join(' ／ ')}</p>

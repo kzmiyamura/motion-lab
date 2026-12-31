@@ -326,6 +326,12 @@
   font-weight: 700;
 }
 
+/* ふつうの言葉で書く行（engine/plainMove.ts）の手の文 */
+.plainHands {
+  margin: 2px 0 0;
+  line-height: 1.5;
+}
+
 .stepsMore {
   margin-top: 6px;
   cursor: default;

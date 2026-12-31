@@ -1092,6 +1092,27 @@ class AudioPhaseFromSwaps(unittest.TestCase):
         self.assertIsNone(nr.audio_phase_from_swaps(scattered, period, beat, first, nr.SWAP_BEAT))
 
 
+class RotationAgreedByCvTest(unittest.TestCase):
+    """自信が低めでも、CV が同じターンを同じ向きで同じ数だけ数えていれば 3 回転を 2 回に削らない"""
+
+    def _rot(self, cv_dir, cv_turns, t=3.27):
+        import normalize_routine as nr
+        raw = {"start": 2.9, "move": "right_turn", "evidence": "seen", "confidence": 0.65,
+               "turn": {"by": "follower", "direction": "right", "rotations": 3}}
+        summary = {"events": [{"t": t, "type": "Turn", "by": "follower",
+                               "spin": {"seq": "", "runs": [{"dir": cv_dir, "turns": cv_turns}],
+                                        "from": t, "to": t + 1.2, "source": "fullFrames"}}]}
+        return nr.clean_turn(raw["turn"], raw, nr.cv_turns_near(summary, raw))[0]["rotations"]
+
+    def test_agreed_three_is_kept(self):
+        self.assertEqual(self._rot("right", 3), 3)
+
+    def test_not_agreed_is_capped(self):
+        self.assertEqual(self._rot("left", 3), 2)
+        self.assertEqual(self._rot("right", 1), 2)
+        self.assertEqual(self._rot("right", 3, t=8.0), 2)
+
+
 class ProvisionalGridTest(unittest.TestCase):
     """門（z・R・z2）で落ちた無音の動画の暫定の格子（grid.provisional）"""
 

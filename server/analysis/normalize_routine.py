@@ -70,6 +70,7 @@ DEFAULT_UNIT8 = 8 * 60 / 170
 MAX_ROT = 2.0
 MAX_ROT_STRONG = 3.0
 STRONG_CONF = 0.7
+CV_AGREE_SEC = 1.5  # Claude の行の始まりからこの秒数以内に回り始めた CV のターンを「同じターン」とみなす（回転数の裏付け）
 LOW_CONF = 0.35
 
 # 無音の動画で、CV の左右入れ替わり（summary.events の CBL）から格子を当てるときの設定
@@ -746,8 +747,23 @@ def round_half(x):
     return math.floor(x * 2 + 0.5) / 2
 
 
-def clean_turn(turn, mv):
-    """回転数を ½ 刻みに丸め上限で抑える。戻り値 (turn, capped)"""
+def cv_turns_near(summary, raw):
+    """Claude の元の行（raw）の始まりの直後 CV_AGREE_SEC 秒以内に回り始めた、同じ人・同じ向きの CV のターンの回転数（最大）。無ければ None"""
+    turn = raw.get("turn") if isinstance(raw.get("turn"), dict) else {}
+    best = None
+    for e in (summary or {}).get("events") or []:
+        if not isinstance(e, dict) or e.get("type") != "Turn" or e.get("by") != turn.get("by"):
+            continue
+        s = spin_summary(e)
+        if s["dir"] and s["dir"] == turn.get("direction") and _num(s["turns"]) and _num(s["a"]) \
+                and -0.3 <= s["a"] - raw["start"] <= CV_AGREE_SEC:
+            best = max(best or 0, s["turns"])
+    return best
+
+
+def clean_turn(turn, mv, cv_turns=None):
+    """回転数を ½ 刻みに丸め上限で抑える。戻り値 (turn, capped)。
+    cv_turns: 同じターンを CV が数えた回転数。Claude の数以上なら、自信が低めでも MAX_ROT_STRONG まで認める"""
     if not isinstance(turn, dict):
         return None, False
     t = dict(turn)
@@ -757,7 +773,8 @@ def clean_turn(turn, mv):
         r = max(0.5, round_half(r))
         conf = mv.get("confidence")
         strong = mv.get("evidence") == "seen" and _num(conf) and conf >= STRONG_CONF
-        cap = MAX_ROT_STRONG if strong else MAX_ROT
+        agreed = _num(cv_turns) and cv_turns >= min(r, MAX_ROT_STRONG)
+        cap = MAX_ROT_STRONG if strong or agreed else MAX_ROT
         if r > cap:
             r, capped = cap, True
         t["rotations"] = r
@@ -1914,8 +1931,9 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
         else:
             n8 = max(1, round((duration - t0) / period))
         mv["start"] = round(t0, 2)
+        mv["claudeStart"] = round(grp[0]["start"], 2)   # Claude が映像で読んだ技の始まり（暫定の格子の行の頭に使う。reanchor_rows）
         mv["counts"] = 8 * max(1, n8)
-        turn, capped = clean_turn(mv.get("turn"), mv)
+        turn, capped = clean_turn(mv.get("turn"), mv, cv_turns_near(summary, grp[0]))
         mv["turn"] = turn
         if capped:
             c = mv.get("confidence")
@@ -2104,7 +2122,11 @@ def reanchor_rows(result, start_count=ROW_START_COUNT):
     行の中身（技の種類・通過・ターン・sides）は、これまでの 8 カウント（頭 = カウント 1）で決めたものをそのまま使う
     ＝ 1 つの技が 1 行に収まる（CBL は 5-6 の踏み込み → 1-2-3 で通過）。各行に startCount（頭のカウント）を付け、
     steps は 5-6-7（準備）→ 1-2-3（本体）の並びにする。動画の頭より前に出る行は 0 秒に切り詰め、startCount はその時刻のカウント。
-    start_count が 5 以外なら何もしない（従来の 1-8）"""
+    start_count が 5 以外なら何もしない（従来の 1-8）。
+    暫定の格子（grid.provisional。無音でカウント 1 の位置が決まらない）では動かさず、Claude が映像で読んだ技の始まり
+    （claudeStart）をカウント 1 として行の頭にする。当て推量の位相でさらに 4 拍前へ出すと、行の映像が前の技になる
+    （3ee90993: 右回り 3 回の行が 2.9 → 0.91 秒へ動き、前の技の左回りの映像に「ライトターン」と出た）。
+    正解表のある暫定の 3 本で 向き 11/18 → 17/18・rowAgree 34/41 → 40/40"""
     routine = (result or {}).get("routine")
     if start_count != 5 or not isinstance(routine, dict):
         return result
@@ -2114,6 +2136,12 @@ def reanchor_rows(result, start_count=ROW_START_COUNT):
     if not (_num(beat) and beat > 0 and isinstance(moves, list) and moves) or routine.get("rowStartCount") == 5:
         return result
     timing = routine.get("timing")
+    if grid.get("provisional") is True and all(_num(mv.get("claudeStart")) for mv in moves):
+        for mv in moves:
+            mv["start"] = mv["claudeStart"]
+            mv["startCount"] = 1
+        routine["rowStartCount"] = grid["rowStartCount"] = 1
+        return result
     for mv in moves:
         t = mv.get("start")
         if not _num(t):

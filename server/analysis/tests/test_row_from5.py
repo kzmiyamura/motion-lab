@@ -40,6 +40,19 @@ class ReanchorTest(unittest.TestCase):
         self.assertEqual(m0["startCount"], ((round((0 - 0.86) / BEAT)) % 8) + 1)
         self.assertEqual(res["routine"]["moves"][1]["startCount"], 5)
 
+    def test_provisional_grid_keeps_the_start_read_from_video(self):
+        # カウントが当て推量の動画では 4 拍前へ出さない（前の技の映像に重なる）
+        res = routine([2.2, 4.7])
+        res["routine"]["grid"]["provisional"] = True
+        for m, s in zip(res["routine"]["moves"], (2.9, 5.4)):
+            m["claudeStart"] = s
+        reanchor_rows(res)
+        reanchor_rows(res)   # 2 回目も動かさない
+        mv = res["routine"]["moves"]
+        self.assertEqual([m["start"] for m in mv], [2.9, 5.4])
+        self.assertEqual([m["startCount"] for m in mv], [1, 1])
+        self.assertEqual([s["count"] for s in mv[0]["steps"]], ["1-2-3", "5-6-7"])
+
     def test_idempotent_flag_and_other_start_count_is_noop(self):
         res = routine([PERIOD + 1.0])
         reanchor_rows(res)

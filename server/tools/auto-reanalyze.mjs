@@ -12,6 +12,10 @@
  * そのコミットの後に、対象の動画がもう解析されていたら（手動の再解析など）、二度読ませずに済んだことにする。
  * 条件を満たさなければ lastSkipReason に理由を残して次の周期でやり直す。
  *
+ * 作り直しの順番待ち: server/storage/reanalyze-backlog.json に { "since": ISO 時刻, "videos": [動画 ID, …] } を置くと、
+ * since より後にまだ解析していない動画を、先頭から 1 本ずつ再解析する（1 分ごとに空きを見る。PC を再起動しても続く）。
+ * 待ちがある間は、コミットをきっかけにした再解析は休む。Claude の利用枠が MAX_USAGE_PCT を超えたら、枠が戻るまで待つ。
+ *
  * jobWorker.ts / claudeRunner.ts / presets.ts はサーバー起動時に読み込まれるので、
  * それらがサーバーの起動より後にコミットされていたら、先に pm2 restart motion-lab-server する。
  *
@@ -46,6 +50,11 @@ const DEBOUNCE_MS = 20 * 60 * 1000;
 const MIN_INTERVAL_MS = 2 * 60 * 60 * 1000;
 const MIN_FREE_MEM = 1.5 * 1024 ** 3;
 const SERVER_PM2_NAME = 'motion-lab-server';
+const BACKLOG_PATH = path.join(SERVER_DIR, 'storage/reanalyze-backlog.json');
+const BACKLOG_TICK_MS = 60 * 1000;
+const BACKLOG_TRIES = 2; // 失敗した動画をもう一度だけ試す
+const USAGE_PATH = path.join(os.homedir(), '.claude/usage-percent.jsonl'); // 人の Claude Code が書く利用枠の記録
+const MAX_USAGE_PCT = 80; // 人の作業の分を残す
 
 /** 解析結果に効くファイル。評価・計測・試作スクリプトと正解表・テストは除く */
 const PIPELINE_PATHSPECS = [
@@ -169,6 +178,53 @@ async function reanalyze(videoId) {
   return body.jobId;
 }
 
+/** Claude の利用枠が残り少ないなら理由の文字列。記録が無い・枠が戻った後なら null */
+function usageReason() {
+  try {
+    const u = JSON.parse(readFileSync(USAGE_PATH, 'utf-8').trim().split('\n').at(-1));
+    for (const [key, name] of [['five', '5 時間枠'], ['week', '1 週間枠']]) {
+      if (u[key] >= MAX_USAGE_PCT && u[`${key}ResetsAt`] * 1000 > Date.now()) return `Claude の${name}が ${u[key]}%`;
+    }
+  } catch {
+    /* 記録が無い */
+  }
+  return null;
+}
+
+let lastBacklogNote = null;
+
+/** 作り直しの順番待ちから次の 1 本を始める。待ちが残っていれば true */
+async function tickBacklog() {
+  if (!existsSync(BACKLOG_PATH)) return false;
+  const backlog = JSON.parse(readFileSync(BACKLOG_PATH, 'utf-8'));
+  const tried = backlog.tried ?? {};
+  const note = msg => {
+    if (lastBacklogNote !== msg) log(`backlog: ${msg}`);
+    lastBacklogNote = msg;
+  };
+  const db = openDb();
+  let left, busy;
+  try {
+    left = backlog.videos.filter(id => (tried[id] ?? 0) < BACKLOG_TRIES && !analyzedSince(db, id, Date.parse(backlog.since)));
+    busy = busyReason(db);
+  } finally {
+    db.close();
+  }
+  if (left.length === 0) {
+    note('待ちは無い');
+    return false;
+  }
+  const wait = busy ?? usageReason() ?? (os.freemem() < MIN_FREE_MEM ? '空きメモリ不足' : null) ?? ((await healthOk()) ? null : 'サーバーの health が ok でない');
+  if (wait) {
+    note(`残り ${left.length} 本。待つ: ${wait}`);
+    return true;
+  }
+  writeFileSync(BACKLOG_PATH, JSON.stringify({ ...backlog, tried: { ...tried, [left[0]]: (tried[left[0]] ?? 0) + 1 } }, null, 2) + '\n', 'utf-8');
+  const jobId = await reanalyze(left[0]);
+  note(`reanalyze queued: video=${left[0].slice(0, 8)} job=${jobId}（残り ${left.length - 1} 本）`);
+  return true;
+}
+
 let lastLoggedSkip = null;
 
 async function tick() {
@@ -245,10 +301,14 @@ async function tick() {
 }
 
 let running = false;
+let lastTickAt = 0;
 async function safeTick() {
   if (running) return;
   running = true;
   try {
+    if (await tickBacklog()) return;
+    if (Date.now() - lastTickAt < TICK_MS - BACKLOG_TICK_MS / 2) return;
+    lastTickAt = Date.now();
     await tick();
   } catch (e) {
     log(`error: ${e instanceof Error ? e.message : e}`);
@@ -262,5 +322,5 @@ if (process.argv.includes('--once')) {
 } else {
   log(`started (tick=${TICK_MS / 60000}min, state=${path.relative(SERVER_DIR, STATE_PATH)})`);
   await safeTick();
-  setInterval(() => { void safeTick(); }, TICK_MS);
+  setInterval(() => { void safeTick(); }, BACKLOG_TICK_MS);
 }

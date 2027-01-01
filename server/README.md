@@ -81,6 +81,9 @@ node tools/backfill-report-frames.mjs [--dry-run] [<jobId> ...]
   初回は現在のコミットを記録するだけ。見送った理由は `lastSkipReason` と `pm2 logs motion-lab-autoreanalyze` に出る
 - 常駐化:
   `pm2 start tools/auto-reanalyze.mjs --name motion-lab-autoreanalyze --cwd <server のフルパス>` → `pm2 save`
+- 作り直しの順番待ち: `storage/reanalyze-backlog.json` に `{ "since": "<ISO 時刻>", "videos": ["<動画 ID>", …] }` を置くと、
+  `since` より後にまだ解析していない動画を先頭から1本ずつ再解析する（1分ごとに空きを見る。失敗した動画はもう一度だけ）。
+  待ちがある間はコミットをきっかけにした再解析を休む。Claude の利用枠が 80% を超えたら枠が戻るまで待つ
 - 1回だけ判定を回す: `node tools/auto-reanalyze.mjs --once`
 
 ## 既知の制約（Phase 1）

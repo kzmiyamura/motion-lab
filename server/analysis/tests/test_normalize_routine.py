@@ -373,6 +373,24 @@ class SwapGridTest(unittest.TestCase):
         ng = run([{"by": "follower", "t0": 1.2, "t1": 2.0, "turns": 0.5}, dict(man, turns=-1.5)])
         self.assertEqual(ng["leaderTurn"]["cvDirection"], "right")
 
+    def test_checked_rows_stay_in_their_own_eight_counts(self):
+        # 測った動きと突き合わせ済みの行（checked）は、入れ替わりの時刻で隣の 8 カウントへ寄せ直さない・まとめない（実際にずれた動画の数字）
+        rows = [(2.1, "reverse_cbl"), (4.64, "other"), (7.18, "hammerlock"), (9.72, "left_turn"), (12.26, "right_turn"), (14.8, "reverse_cbl"),
+                (17.34, "shadow"), (19.88, "cbl"), (22.41, "right_turn"), (24.95, "cbl"), (27.49, "reverse_cbl"), (30.03, "cbl"), (32.57, "reverse_cbl")]
+        sw = [2.89, 14.67, 19.86, 25.35, 27.75, 28.65, 30.43, 32.72]
+
+        def run(checked):
+            turn = {"by": "follower", "rotations": 1}
+            moves = [mv(t, k, confidence=.8, story={"leader": "a"}, **({"turn": dict(turn, direction=k.split("_")[0])} if "turn" in k else {})) for t, k in rows]
+            res = {"routine": {"checked": checked, "moves": moves}}
+            grid = {"bpm": 189.0, "beatIntervalSec": 2.539 / 8, "firstBeatSec": 2.102 % (2.539 / 8), "downbeat": {"sec": 2.102, "confidence": 1.0}}
+            normalize(res, {"beatGrid": grid, "events": cbl_events(sw), "countEstimate": {"status": "ok", "count1Sec": 2.1, "period8Sec": 2.539}}, duration=35)
+            return [(m["move"], round(m["start"], 1)) for m in res["routine"]["moves"]]
+
+        self.assertEqual([k for k, _ in run(True)], [k for _, k in rows])
+        for (_, got), (want, _) in zip(run(True), rows):
+            self.assertAlmostEqual(got, want, delta=.1)
+
     def test_start_and_end_come_from_the_measured_path(self):
         import normalize_routine as nr
         # 2 人は 0〜2 秒は向かい合う（男が画面の左）、2〜3 秒に入れ替わり、その後は女が前で同じ向き（男の方が画面の右）

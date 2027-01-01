@@ -1958,7 +1958,10 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
         k1 = math.ceil((max(duration, starts[-1]) - phase) / period) + 1
         heads = [phase + k * period for k in range(k0, k1 + 1)]
 
-    if swap_fit:
+    if checked and len({nearest_head(heads, m["start"]) for m in moves}) == len(moves):
+        # 仕上げの行は、もう 8 カウントに 1 行ずつ・測った通過と突き合わせ済み。通過の時刻で寄せ直すと、技が隣の 8 カウントへずれる
+        cells = [nearest_head(heads, m["start"]) for m in moves]
+    elif swap_fit:
         cells = align_to_swaps(moves, heads, swaps, sb)
     elif tempo_src == "audio" and AUDIO_ALIGN and swap_times(summary):
         # 音声の格子も、位相はそのまま、Claude の行の割り当てだけ CV の入れ替わりのある 8 カウントに合わせる

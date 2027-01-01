@@ -14,6 +14,8 @@ export type ScoreBody = {
   x: number[]; z: number[];
   /** 度。積み上げ（+ = 本人の左回り） */
   yaw: number[];
+  /** 顔の向き（度、yaw と同じ積み上げ方）。無い譜面では相手の方を見る */
+  head?: number[];
   /** [左, 右][コマ][x, y, z]。y は床から */
   wrist: [number, number, number][][];
   elbow: [number, number, number][][];
@@ -32,14 +34,14 @@ export type DanceScore = {
 /** out/dance.json を確かめて読む。形が違う・空なら null */
 export function parseDanceScore(json: unknown): DanceScore | null {
   const s = json as DanceScore | null;
-  const ok = (b: ScoreBody | undefined, n: number) => !!b && [b.x, b.z, b.yaw, ...(b.wrist ?? []), ...(b.elbow ?? [])].every((a) => Array.isArray(a) && a.length === n)
+  const ok = (b: ScoreBody | undefined, n: number) => !!b && [b.x, b.z, b.yaw, b.head ?? b.yaw, ...(b.wrist ?? []), ...(b.elbow ?? [])].every((a) => Array.isArray(a) && a.length === n)
     && b.wrist?.length === 2 && b.elbow?.length === 2;
   const n = s?.leader?.x?.length ?? 0;
   return s && s.version === 1 && n > 2 && s.fps > 0 && ok(s.leader, n) && ok(s.follower, n) && Array.isArray(s.hands) && Array.isArray(s.steps) ? s : null;
 }
 
 const D2R = Math.PI / 180;
-const N_JOINTS = 19, LELB = 3, LWRI = 5;
+const N_JOINTS = 19, LELB = 3, LWRI = 5, LEAR = 13, REAR = 14;
 const LEG_REACH = LEG_MAX * 0.985;      // 膝が伸び切らない長さ
 const FOOT_FAR = 0.44;                  // 体の真ん中から足までの上限
 const SPIN_FROM = 60 * D2R, SPIN_TO = 130 * D2R;   // 踏んだあと体がこれだけ回ったら、足は軸の下へ寄る
@@ -76,6 +78,15 @@ function clearSteps(steps: DanceScore['steps'], yawAt: (who: number, t: number) 
     last.set(`${w}${f}`, me);
     return [t, w, f, me.x, me.z, c];
   });
+}
+
+/** 顔を yaw [rad] に向ける。顔の向きは両耳の線で持つ（coupleGuide が体に対する首の回りに直す） */
+function face(j: number[], yaw: number) {
+  const at = (q: number) => (j[LEAR * 3 + q] + j[REAR * 3 + q]) / 2, x = at(0), z = at(2);
+  const half = Math.hypot(j[LEAR * 3] - j[REAR * 3], j[LEAR * 3 + 2] - j[REAR * 3 + 2]) / 2;
+  const dx = half * Math.cos(yaw), dz = -half * Math.sin(yaw);
+  j[LEAR * 3] = x + dx; j[LEAR * 3 + 2] = z + dz;
+  j[REAR * 3] = x - dx; j[REAR * 3 + 2] = z - dz;
 }
 
 type Land = { t: number; x: number; z: number; lift: number; charge: boolean };
@@ -151,6 +162,8 @@ export function scoreClip(score: DanceScore, moves: { start?: number; name?: str
         hipY = Math.min(hipY, ANKLE_Y - HEEL_DROP * q.heel + q.lift + Math.sqrt(Math.max(0.3, LEG_REACH ** 2 - h * h)));
       });
       const j = placeJointsWorld(me.x, me.z, me.yaw, hipY, you.x, you.z, feet);
+      const head = bodies[w].head;
+      if (head) face(j.j, head[i] * D2R);
       for (const k of [0, 1]) {
         const e = bodies[w].elbow[k][i], h = bodies[w].wrist[k][i];
         for (const q of [0, 1, 2]) { j.j[(LELB + k) * 3 + q] = e[q]; j.j[(LWRI + k) * 3 + q] = h[q]; }

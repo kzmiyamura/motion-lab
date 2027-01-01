@@ -42,6 +42,8 @@ HOLDS = [(), (0,), (1,), (2,), (3,), (1, 2), (0, 3)]   # なし / 片手 4 通�
 HOLD_NAMES = ["none", "LL", "LR", "RL", "RR", "double", "cross"]
 SWITCH = 14.0                  # 手の組み替えの罰
 STILL = 0.45                   # 足首がこれより遅ければ踏んでいる [m/s]
+NECK = np.radians(np.arange(-82.5, 83, 7.5))           # 顔は体からこの範囲で回る
+EARS, NOSE_OUT = .30, .22      # 両耳の幅と、耳から鼻までの出っぱり（胴の長さ比）
 
 
 def _smooth(x, sec):
@@ -281,6 +283,39 @@ def yaw_path(T, clues, hints=(), toward=None):
     return out - 2 * np.pi * np.round(out[0] / (2 * np.pi)), miss
 
 
+def head_path(T, q, body, toward):
+    """顔の向き [rad]（体の向き body と同じ積み上げ方）。正面を向くと左耳が画面の右に、横を向くと鼻と目が耳より前に出る。
+    体から ±80° の中で、全コマを通して一番つじつまの合う動きを 1 本選ぶ（ターンで顔だけ残してから一気に回す動きが出る）。
+    見えない間は体と相手の間を向く。toward = 相手のいる向き [rad]"""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        u = np.nanmedian(np.linalg.norm(q[:, [L_SHO, R_SHO], :2].mean(1) - q[:, [L_HIP, R_HIP], :2].mean(1), axis=1))
+    c, x = np.nan_to_num(q[:, :5, 2]), q[:, :5, 0] / u
+    mid = x[:, [L_EAR, R_EAR]].mean(1)
+    both = np.minimum(c[:, L_EAR], c[:, R_EAR])
+    clue = [(x[:, L_EAR] - x[:, R_EAR], both, np.cos, EARS, .25), (x[:, NOSE] - mid, np.minimum(both, c[:, NOSE]), np.sin, NOSE_OUT, .3),
+            (x[:, [1, 2]].mean(1) - mid, np.minimum(both, c[:, [1, 2]].min(1)), np.sin, .8 * NOSE_OUT, .4)]
+    ang = body[:, None] + NECK[None]
+    E = .25 * (1 - np.cos(ang - toward[:, None])) + .15 * (NECK[None] / .8) ** 2
+    for v, k, f, size, w in clue:
+        ok = np.isfinite(v) & (k > .25)
+        if ok.sum() > 10:
+            size = float(np.clip(np.percentile(np.abs(v[ok]), 92), .75 * size, 1.4 * size))
+        E += np.where(ok, np.clip(k / .6, 0, 1), 0)[:, None] * np.minimum(((np.nan_to_num(v)[:, None] - size * f(ang)) / (w * size)) ** 2, 9)
+    E += .35 * np.minimum(((c[:, R_EAR] - c[:, L_EAR])[:, None] - .8 * np.sin(ang)) ** 2 / .25, 9)
+    D, B = E[0].copy(), np.zeros(E.shape, int)
+    for i in range(1, len(T)):
+        sec = max(T[i] - T[i - 1], 1e-3)
+        rate = (body[i] - body[i - 1] + NECK[:, None] - NECK[None]) / sec          # [いま, 直前] 顔の回る速さ
+        cost = D[None] + .15 * (rate / 9) ** 2
+        B[i] = np.argmin(cost, axis=1)
+        D = cost[np.arange(len(NECK)), B[i]] + E[i]
+    j, out = int(np.argmin(D)), np.zeros(len(T))
+    for i in range(len(T) - 1, -1, -1):
+        out[i], j = ang[i, j], B[i][j]
+    return out
+
+
 def holds(T, P, M):
     """つないだ手。時刻ごとの状態の番号（HOLDS）と、4 組の手首の距離 [m]"""
     wr = P[:, :, [L_WRI, R_WRI]]
@@ -368,7 +403,7 @@ def track(npz, tracks, use=None, hints=None):
     z, sure_z = zip(*(foot_depth(g, T, P, w, M, p, floor) for p in (0, 1)))
     z = np.stack(z, 1)
     dz = z[:, 1] - z[:, 0]                                                    # + = 女性が手前
-    yaw, miss = [], []
+    yaw, miss, head = [], [], []
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         wide, tall = np.nanmax(P[..., 0]), np.nanmax(P[..., 1])
@@ -376,13 +411,15 @@ def track(npz, tracks, use=None, hints=None):
     to = np.stack([np.interp(T, g, x[:, 1] - x[:, 0]), np.interp(T, g, dz)], 1)        # 男から女へ
     sure = np.clip(np.linalg.norm(to, axis=1) / .4, 0, 1)
     for p, sg in ((0, 1), (1, -1)):
-        y, e = yaw_path(T, yaw_clues(P[:, p], edge), hints.get(p, ()), (np.arctan2(sg * to[:, 0], sg * to[:, 1]), sure))
+        you = np.arctan2(sg * to[:, 0], sg * to[:, 1])
+        y, e = yaw_path(T, yaw_clues(P[:, p], edge), hints.get(p, ()), (you, sure))
         yaw.append(_smooth(np.interp(g, T, y), .05))
+        head.append(_smooth(np.interp(g, T, head_path(T, P[:, p], np.interp(T, g, yaw[-1]), you)), .05))
         miss.append(_smooth(np.interp(g, T, e), .1))
     h, d = holds(T, P, M * _scale(W))
     mid = float(np.median(x))
     step = [[[(a, b, sx - mid, sz) for a, b, sx, sz in f] for f in who] for who in step]
-    return {"t": g, "x": x - mid, "z": z, "dz": dz, "sureZ": np.stack(sure_z, 1), "step": step, "yaw": np.stack(yaw, 1), "miss": np.stack(miss, 1), "hold": h[np.clip(np.searchsorted(T, g), 0, len(T) - 1)],
+    return {"t": g, "x": x - mid, "z": z, "dz": dz, "sureZ": np.stack(sure_z, 1), "step": step, "yaw": np.stack(yaw, 1), "head": np.stack(head, 1), "miss": np.stack(miss, 1), "hold": h[np.clip(np.searchsorted(T, g), 0, len(T) - 1)],
             "pxPerM": M, "range": (lo, hi), "_T": T, "_P": P, "_w": w, "_d": d}
 
 

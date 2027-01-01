@@ -49,10 +49,16 @@ def foot(t, who, f):
     return p + np.array([0, .10 * np.sin(np.pi * u), 0])
 
 
+def look(t, who):
+    """体に対する顔の向き。女は 8〜10 秒だけ顔を 50° カメラの方へ向ける"""
+    return np.radians(-50 * (ramp(t, 8.0, 8.3) - ramp(t, 9.7, 10.0))) if who else 0.0
+
+
 def body(x, z, yaw, t, who):
     """17 点（m）。足は On2 の型で踏む"""
-    c, s = np.cos(yaw), np.sin(yaw)
     def at(lat, fwd, y):                            # noqa: E306
+        a = yaw + (look(t, who) if y > 1.5 else 0)
+        c, s = np.cos(a), np.sin(a)
         return x + lat * c + fwd * s, y, z - lat * s + fwd * c
     feet = [foot(t, who, f) for f in (0, 1)]
     p = [at(0, .12, 1.62), at(.03, .11, 1.65), at(-.03, .11, 1.65), at(.08, .02, 1.63), at(-.08, .02, 1.63),
@@ -76,7 +82,7 @@ def made(dirname):
             k = np.stack([W / 2 + q[:, 0] * M, FLOOR - q[:, 1] * M + q[:, 2] * dt.SLOPE * M, np.full(17, .9)], 1)
             k[:, :2] += rng.normal(0, 1.5, (17, 2))
             k[5:, 2] -= .04 * np.clip((z - q[5:, 2]) / .2, 0, 1)      # 体の奥側の関節は少し見えにくい
-            facing = np.cos(yaw)
+            facing = np.cos(yaw + look(t, who))
             if facing < -.2:                        # 背中を向けた人は顔が写らない
                 k[[0, 1, 2], 2] = .05
             px.append(k)
@@ -118,6 +124,11 @@ with tempfile.TemporaryDirectory() as tmp:
         d = np.degrees(np.angle(np.exp(1j * (r["yaw"][:, p] - T[:, 2 + 3 * p]))))
         assert np.median(np.abs(d)) < 15 and np.percentile(np.abs(d), 90) < 45, (p, np.median(np.abs(d)), np.percentile(np.abs(d), 90))
         assert abs(dt.turns_of(g, r["yaw"][:, p], 1, 9) - turn) < .15, (p, dt.turns_of(g, r["yaw"][:, p], 1, 9))
+    # 顔の向き（体からの差）: 横を見た間だけ変わる
+    side = np.degrees(r["head"] - r["yaw"])
+    for p, a, b, want in ((1, 8.5, 9.5, -50), (1, 10.4, 11.6, 0), (0, 8.5, 9.5, 0), (1, 1, 2.8, 0)):
+        k = np.median(side[(g > a) & (g < b), p])
+        assert abs(k - want) < 16, (p, a, k, want)
     # 回った区間の一覧（レポートの向きの確かめ）と、0.1 秒ごとの立ち位置・向き（レポートの始まり・終わり）
     tl = dt.turn_list(r)
     assert [(q["by"], q["turns"] > 0) for q in tl if 2.8 < q["t0"] < 4] == [("follower", True)], tl

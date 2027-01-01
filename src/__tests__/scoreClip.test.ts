@@ -5,7 +5,7 @@ import { CoupleSolver, buildRigObjects, type Rig } from '../engine/coupleSolver'
 import { wristWorld } from '../engine/rigMetrics';
 
 /** 2 人が 0.7m 離れて向かい合い、男の左手と女の右手をつないだまま、3〜4 秒に女が 1 回左へ回る譜面 */
-function make(opts: { turn?: number; link?: string[]; count1?: number | null } = {}): DanceScore {
+function make(opts: { turn?: number; link?: string[]; count1?: number | null; look?: number } = {}): DanceScore {
   const fps = 30, n = 181, beat = 0.325;
   const body = (x: number, yaw: (t: number) => number, hipY: number, sign: number): ScoreBody => {
     const b: ScoreBody = { hipY, x: [], z: [], yaw: [], wrist: [[], []], elbow: [[], []] };
@@ -30,10 +30,11 @@ function make(opts: { turn?: number; link?: string[]; count1?: number | null } =
     }
   }
   steps.sort((a, b) => a[0] - b[0]);
+  const face = (b: ScoreBody): ScoreBody => (opts.look === undefined ? b : { ...b, head: b.yaw.map((y) => y + opts.look!) });
   const spin = (t: number) => -90 + (opts.turn ?? 0) * Math.min(1, Math.max(0, t - 3));
   return {
     version: 1, from: 10, to: 16, fps, count1: opts.count1 === undefined ? 10.4 : opts.count1, period8: beat * 8,
-    leader: body(-0.35, () => 90, 1.0, 1), follower: body(0.35, spin, 0.975, -1),
+    leader: body(-0.35, () => 90, 1.0, 1), follower: face(body(0.35, spin, 0.975, -1)),
     hands: [{ t0: 0, t1: 6, link: opts.link ?? ['LR'], touch: [] }], steps,
   };
 }
@@ -98,6 +99,14 @@ describe('踊りの譜面 → 3D', () => {
     slide.sort((a, b) => a - b);
     expect(slide.length).toBeGreaterThan(200);
     expect(slide[Math.floor(slide.length * 0.99)]).toBeLessThan(0.05);
+  });
+
+  it('顔は動画で見ていた方を向く。測っていない譜面では相手を見る', () => {
+    for (const [look, want] of [[45, 45], [-60, -60], [undefined, 0]] as const) {
+      let last = 0;
+      run(make({ look }), (rigs, t) => { if (t < 2.5) last = (rigs[1].head.rotation.y + rigs[1].spine.rotation.y) * 180 / Math.PI; });
+      expect(Math.abs(last - want)).toBeLessThan(8);
+    }
   });
 
   it('カウントが分からない動画でも再生できる（拍の数字に頼らない）', () => {

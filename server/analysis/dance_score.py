@@ -339,7 +339,7 @@ def score(npz, tracks, count1=None, period=None, use=None, hands=None, hints=Non
     rd = lambda v, n=3: np.round(np.asarray(v, float), n).tolist()        # noqa: E731
     who = []
     for p in (0, 1):
-        who.append({"hipY": HIP_Y[p], "x": rd(r["x"][:, p]), "z": rd(r["z"][:, p]), "yaw": rd(np.degrees(r["yaw"][:, p]), 1),
+        who.append({"hipY": HIP_Y[p], "x": rd(r["x"][:, p]), "z": rd(r["z"][:, p]), "yaw": rd(np.degrees(r["yaw"][:, p]), 1), "head": rd(np.degrees(r["head"][:, p]), 1),
                     "wrist": [rd(W[:, p, k]) for k in (0, 1)], "elbow": [rd(E[:, p, k]) for k in (0, 1)]})
     links, i, n = [], 0, len(r["t"])
     while i < n:

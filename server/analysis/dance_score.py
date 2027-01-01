@@ -36,7 +36,7 @@ LINK = re.compile(r"^([LR])([LR])(?::(\w+))?$")
 TOUCH = re.compile(r"^([mw])([LR])>(\w+)$")
 UNDER = .28                                                               # 足は相手の体の真ん中からこれより近くへ踏み込まない（脚どうしが刺さる）
 NEAR = .40                                                                # 2 人の体の真ん中どうしの最小の距離（胴が重ならない）
-TOUCH_FAR = {"back": .58, "neck": .66, "shoulder": .66, "chest": .66, "waist": .66, "arm": .78}     # 相手の体に手を置いているときの最大の距離
+TOUCH_FAR = {"back": .50, "neck": .66, "shoulder": .66, "chest": .66, "waist": .66, "arm": .78}     # 相手の体に手を置いているときの最大の距離
 # 読んだ高さの言葉 → 手首の高さ [m]（2 人の手首が重なって写っているコマで測った真ん中）
 HEIGHT = {"low": .92, "waist": 1.10, "chest": 1.22, "shoulder": 1.38, "face": 1.46, "over": 1.70,
           "mneck": 1.48, "wneck": 1.44, "mback": 1.18, "wback": 1.15}
@@ -213,6 +213,38 @@ def _capsule(pt, x, z, lo, hi, rad):
     return np.maximum(0, rad - np.sqrt((pt[..., 0] - x) ** 2 + (pt[..., 1] - y) ** 2 + (pt[..., 2] - z) ** 2))
 
 
+# 相手の体に置いた手の場所: 正面から何度まわった所か（180 = 真後ろ）, 高さ [m], 体の芯からの距離 [m]
+SPOT = {"back": (150, 1.22, .22), "waist": (110, 1.08, .22), "neck": (150, 1.46, .14), "shoulder": (110, 1.42, .20), "chest": (20, 1.25, .22)}
+
+
+def rest_hands(r, S, W, E, link, touch):
+    """「背中に手」などと読めた手を、相手の体の表面へ置く。抱えた手は相手の体に隠れて写らず、写真だけだと体の前に浮く"""
+    n, reach = len(r["t"]), (UPARM + FOREARM) * .97
+    for p in (0, 1):
+        o = 1 - p
+        for k in (0, 1):
+            on = np.array([touch[i][p][k] in SPOT and (link[i, k] < 0 if p == 0 else k not in link[i]) for i in range(n)])
+            if not on.any():
+                continue
+            near = np.where(on)[0][np.abs(np.arange(n)[:, None] - np.where(on)[0][None]).argmin(1)]     # 置く前後のコマは、一番近い「置いている」コマの場所
+            T, Q, s = np.zeros((n, 3)), np.zeros((n, 3)), S[:, p, k]
+            last = 0
+            for i in range(n):
+                yaw, c = r["yaw"][i, o], np.array([r["x"][i, o], 0, r["z"][i, o]])
+                left = np.array([np.cos(yaw), 0, -np.sin(yaw)])
+                lat = (s[i] - c) @ left
+                last = np.sign(lat) if not last or abs(lat) > .08 else last                 # 手を回す側。正面に来たときに行き来しない
+                deg, y, rad = SPOT[touch[near[i]][p][k]]
+                a = np.radians(np.arange(deg, -1, -5))
+                pt = c + np.stack([rad * np.sin(yaw + last * a), np.full(len(a), y), rad * np.cos(yaw + last * a)], 1)
+                d = np.linalg.norm(pt - s[i], axis=1)
+                j = int(np.argmax(d <= reach)) if (d <= reach).any() else int(d.argmin())      # 腕が届く中で一番奥
+                T[i] = pt[j]
+                Q[i] = (s[i] + pt[j]) / 2 + left * last * .12 - np.array([0, .06, 0])              # 肘は相手の体の外側・少し下
+            w = dt._smooth(on.astype(float), .08)[:, None]
+            W[:, p, k], E[:, p, k] = W[:, p, k] * (1 - w) + T * w, E[:, p, k] * (1 - w) + Q * w
+
+
 def arms(r, hands=None):
     """[時刻][人][左右] の手首・肘（リグの座標）と、つないだ手。肘と手首の画面上の位置は写真のまま、奥行きを選ぶ"""
     g, n = r["t"], len(r["t"])
@@ -328,6 +360,7 @@ def arms(r, hands=None):
         i = np.where(link[:, a] >= 0)[0]
         mid = (W[i, 0, a] + W[i, 1, link[i, a]]) / 2
         W[i, 0, a], W[i, 1, link[i, a]] = mid, mid
+    rest_hands(r, S, W, E, link, touch)
     for p in (0, 1):
         for k in (0, 1):
             for q in (0, 1, 2):

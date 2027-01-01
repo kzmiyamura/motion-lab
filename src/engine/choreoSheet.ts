@@ -409,7 +409,10 @@ export function parseChoreoSheet(resultJson: string | null): ChoreoSheetData | n
     const entry = (m as { entryMove?: unknown }).entryMove, openBreak = entry === 'open_break';
     // 前の技の手で始まっても、組んでから通す行は「クローズドで CBL」（「左手同士で CBL」だと、左手をつないだまま通したように読める）
     const startHand = hands.start === 'none' ? null : entry === 'closed' ? 'closed' : hands.start;
-    const spoken = (openBreak ? 'オープンブレイクからの' : '') + spokenName(rawName.replace(/\s*[?？]$/, ''));
+    const said = spokenName(rawName.replace(/\s*[?？]$/, ''));
+    // 「組んで右回りに1周」のように動作で始まる名前は「〜から、組んで…」
+    const from = !openBreak ? '' : /^[^A-Za-zァ-ヶ→]*?(?:て|で|まま)/.test(said) ? 'オープンブレイクから、' : 'オープンブレイクからの';
+    const spoken = from + said;
     const facing = (m as { facing?: { start?: unknown; end?: unknown } | null }).facing;
     const facing0 = facingWord(facing?.start), facing1 = facing?.end === 'face' ? null : facingWord(facing?.end);
     const endHand = plain ? null : endHandLabel(hands);

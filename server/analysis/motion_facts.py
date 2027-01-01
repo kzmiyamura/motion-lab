@@ -18,6 +18,7 @@ Usage: python motion_facts.py table <measurements.json> <result.json> <out.md>  
 """
 import json
 import os
+import re
 import sys
 
 import numpy as np
@@ -389,7 +390,9 @@ def report_text(result, old):
     if result.get("parts"):
         title, said = overview(rows)
     said = said + "。" if said and not said.endswith(("。", "！", "？")) else said
-    name = lambda m: ("オープンブレイクからの" if m.get("entryMove") == "open_break" else "") + str(m.get("name") or "")      # noqa: E731
+    # 「オープンブレイクからの逆CBL」。「組んで右回りに1周」のように動作で始まる名前は「〜から、組んで…」
+    opened = lambda s: "オープンブレイクから" + ("、" if re.match(r"[^A-Za-zァ-ヶ→]*?(?:て|で|まま)", s) else "の") + s      # noqa: E731
+    name = lambda m: (opened if m.get("entryMove") == "open_break" else str)(str(m.get("name") or ""))      # noqa: E731
     counts = lambda m: f"【{'5-8・1-4' if m.get('startCount', 5) == 5 else str(m['startCount']) + '-4'}】" if counted else ""         # noqa: E731
     out = [f"# {title}", "", said, *(["", lead] if lead else []), "", "## 振付シート", "",
            "1 行は「5-6-7-8 で入り、1-2-3-4 が本体」。時刻は行の頭。" if counted else "時刻は行の頭。", "", "| # | 時刻 | 技 | 手 | 回転 |", "|---|---|---|---|---|"]

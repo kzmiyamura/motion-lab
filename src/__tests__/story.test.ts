@@ -16,6 +16,8 @@ describe('誰が何をするかの文（story）', () => {
   it('オープンブレイクから入る行は、技名の頭に入り方が付く', () => {
     const r = sheet({ ...row, move: 'reverse_cbl', name: '逆CBL', confidence: 0.9, entryMove: 'open_break', story: { leader: 'a' } });
     expect(r.title).toBe('オープンブレイクからの逆CBL');
+    const w = sheet({ ...row, move: 'other', name: '組んで右回りに1周', confidence: 0.9, entryMove: 'open_break', story: { leader: 'a' } });
+    expect(w.title).toBe('オープンブレイクから、組んで右回りに1周');
   });
   it('組んでから通す行は、前の技から続く手ではなく「クローズドで」と書く', () => {
     const r = sheet({ ...row, confidence: 0.9, holdStart: 'LL', holdEnd: 'RR', entryMove: 'closed', story: { leader: 'a' } });

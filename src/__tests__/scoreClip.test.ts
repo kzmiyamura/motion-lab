@@ -138,3 +138,9 @@ describe('踊りの譜面 → 3D', () => {
     expect(clip.duration).toBeCloseTo(6, 2);
   });
 });
+
+it('途中で 4 拍足した動画は、切り替わりから後ろを別の「1」で数える', () => {
+  const s = { from: 0, count1: 1, period8: 2.4, parts: [{ to: 8.18, count1Sec: 1, period8Sec: 2.4 }, { to: null, count1Sec: 9.4, period8Sec: 2.4 }] };
+  expect([1, 7, 8.1, 8.2, 9.4, 11.8].map((t) => countAt(s, t))).toEqual([1, 5, 8, 5, 1, 1]);
+  expect(countAt({ ...s, parts: null }, 9.4)).toBe(5);
+});

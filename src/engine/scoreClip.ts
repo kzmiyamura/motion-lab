@@ -26,6 +26,8 @@ export type DanceScore = {
   version: number; from: number; to: number; fps: number;
   /** カウント 1 の時刻（動画の秒）と 8 カウントの長さ。分からない動画は null */
   count1: number | null; period8: number | null;
+  /** 踊りの途中で 4 拍足した動画だけ: to（動画の秒）までは、その行の「1」と長さで数える。最後は to = null */
+  parts?: { to: number | null; count1Sec: number; period8Sec: number }[] | null;
   leader: ScoreBody; follower: ScoreBody;
   /** link: 男性の手 + 女性の手（"LR"）、touch: 相手の体に置いた手（"mR>back"） */
   hands: { t0: number; t1: number; link: string[]; touch: string[] }[];
@@ -42,10 +44,17 @@ export function parseDanceScore(json: unknown): DanceScore | null {
   return s && s.version === 1 && n > 2 && s.fps > 0 && ok(s.leader, n) && ok(s.follower, n) && Array.isArray(s.hands) && Array.isArray(s.steps) ? s : null;
 }
 
+/** 動画の sec 秒で使う [1 の時刻, 8 カウントの長さ] */
+function lineAt(s: Pick<DanceScore, 'count1' | 'period8' | 'parts'>, sec: number): [number, number] | null {
+  const p = s.parts?.find((q) => q.to === null || sec < q.to);
+  return p ? [p.count1Sec, p.period8Sec] : s.count1 === null || !s.period8 ? null : [s.count1, s.period8];
+}
+
 /** 譜面の頭から t 秒のカウント（1〜8）。カウントの分からない動画は null */
-export function countAt(s: Pick<DanceScore, 'from' | 'count1' | 'period8'>, t: number): number | null {
-  if (s.count1 === null || !s.period8) return null;
-  const beat = Math.floor((s.from + t - s.count1) / (s.period8 / 8) + 1e-6);
+export function countAt(s: Pick<DanceScore, 'from' | 'count1' | 'period8' | 'parts'>, t: number): number | null {
+  const line = lineAt(s, s.from + t);
+  if (!line) return null;
+  const beat = Math.floor((s.from + t - line[0]) / (line[1] / 8) + 1e-6);
   return ((beat % 8) + 8) % 8 + 1;
 }
 
@@ -115,7 +124,6 @@ function landings(steps: DanceScore['steps'], who: number, foot: number, beat: n
 export function scoreClip(score: DanceScore, moves: { start?: number; name?: string }[] = []): MotionClip {
   const n = score.leader.x.length;
   const period = score.period8 ?? 2.6, beat = period / 8;
-  const one = score.count1 === null ? 0 : score.count1 - score.from;
   const bodies = [score.leader, score.follower] as const;
   const poseAt = (w: number, t: number): Pose => {
     const b = bodies[w], u = Math.min(n - 1, Math.max(0, t * score.fps)), i = Math.min(n - 2, Math.floor(u)), k = u - i;
@@ -161,7 +169,7 @@ export function scoreClip(score: DanceScore, moves: { start?: number; name?: str
     const t = i / score.fps, p: MotionClip['frames'][number]['p'] = {};
     const pose = [poseAt(0, t), poseAt(1, t)];
     for (const w of [0, 1]) {
-      const me = pose[w], you = pose[1 - w], count = (t - one) / beat + 1;
+      const me = pose[w], you = pose[1 - w], line = lineAt(score, score.from + t), count = line ? (score.from + t - line[0]) / (line[1] / 8) + 1 : 1;
       const feet = (['L', 'R'] as const).map((side, f): WorldFoot => ({
         ...footAt(w, f, t), heel: score.count1 === null ? 0 : cblHeelAt(side, count, w === 1),
       })) as [WorldFoot, WorldFoot];
@@ -200,7 +208,7 @@ export function scoreClip(score: DanceScore, moves: { start?: number; name?: str
     version: 1, fps: score.fps, duration, leaderPid: 0, joints: new Array(N_JOINTS).fill('') as string[],
     events: moves.filter((m) => m.name).map((m) => ({ t: Math.max(0, (m.start ?? score.from) - score.from), type: m.name!, by: 'pair' })),
     frames,
-    beatGrid: { bpm: 60 / beat, firstBeatSec: ((one % period) + period) % period, beatIntervalSec: beat, confidence: 1 },
+    beatGrid: { bpm: 60 / beat, firstBeatSec: (((score.count1 === null ? 0 : score.count1 - score.from) % period) + period) % period, beatIntervalSec: beat, confidence: 1 },
     armTimeline: { version: 1, source: 'score', segments },
   };
 }

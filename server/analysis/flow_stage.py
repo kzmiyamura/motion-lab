@@ -42,6 +42,7 @@ def confirmed_count(est, c):
     one = c["sec"] - (c.get("count", 1) - 1) / 8 * per
     if est["status"] == "ok" and abs(((est["count1Sec"] - one) / per + .5) % 1 - .5) * 8 <= .7:
         return dict(est, confirmedBy=c.get("by"))
+    est = {k: v for k, v in est.items() if k != "parts"}
     per = c["period8Sec"]
     one = c["sec"] - (c.get("count", 1) - 1) / 8 * per
     lo = (est.get("use") or [0])[0]
@@ -85,6 +86,7 @@ def settle_count(data, est, guess=None):
 
 def sheet_count(summary, est):
     """写真に書くカウント。行の格子（normalize_routine）と同じ優先順: 音で決まった 1 → 足と技の 1 → 無し"""
+    import count_line
     import normalize_routine as nr
     beats = nr.grid_from_beats(summary)
     down = nr.downbeat_from_beats(summary) if beats else None
@@ -96,7 +98,7 @@ def sheet_count(summary, est):
     if one is not None and isinstance(man, (int, float)):   # 人が置いた 1 があれば位置はそちら（大きく食い違うなら数字を書かない）
         off = ((man - one) / period + 0.5) % 1 - 0.5
         return (round(man % period, 3), period) if abs(off) * 8 <= 0.7 else (None, None)
-    return one, period
+    return count_line.make(est)      # 途中で 4 拍足した動画は、区切りつきの「1」
 
 
 def skeleton(video, model, foot, cache=None):

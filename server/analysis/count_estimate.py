@@ -42,6 +42,7 @@ SCALE = .45                                 # 手がかりどうしは独立で�
 DRIFT = .10                                 # 1 周あたりに合わせ直してよい幅（拍）
 JUMP = 2e-4                                 # 数え直し（映像の切れ目など）が起きる割合（1 コマあたり）
 FAKES, BLOCK = 12, 3.0                      # 偽物の数と、並べ替える長さ（秒）
+PART_MIN, HALF_BEATS, HALF_TOL = 10.0, 4, .8     # 途中で 4 拍足した動画: 前後それぞれの最短の秒・足した拍・その誤差
 MIN_SIGMA, MIN_SURE, MIN_LOW, MAX_BEND = 2.5, .85, .70, .5      # 合格: 偽物より何倍よいか・自信の平均・自信の低い方・一定の速さからのずれ（拍）
 
 
@@ -231,7 +232,7 @@ def solve(L, lo, span, tempo=None):
     sure = (post * (np.abs(wrap(BC[None] - beat[:, None])) <= .75)).sum(1)
     one, per, bend = straight(lo + (np.arange(len(L)) + .5) / FPS, beat, lo)
     f = fakes(L, P, prior)
-    return {"one": float(one), "per": float(per), "bend": bend, "sure": float(sure.mean()), "low": float(np.percentile(sure, 10)),
+    return {"_beat": beat, "one": float(one), "per": float(per), "bend": bend, "sure": float(sure.mean()), "low": float(np.percentile(sure, 10)),
             "sigma": float((z.max() - f.mean()) / max(f.std(), .5))}
 
 
@@ -239,15 +240,45 @@ def passed(r):
     return bool(r["sigma"] >= MIN_SIGMA and r["sure"] >= MIN_SURE and r["low"] >= MIN_LOW and r["bend"] <= MAX_BEND)
 
 
+def split(L, lo, beat):
+    """途中で 4 拍足して踏み直した動画: 前と後ろを別々の線で数える → ([前, 後ろ], 切り替わる時刻) か None。
+    時刻ごとのカウント beat に 2 本の線を当てて境目を探し、どちらもそれだけで合格し、ちょうど 4 拍ずれているときだけ認める"""
+    t, u = lo + (np.arange(len(L)) + .5) / FPS, np.unwrap(beat / 8 * 2 * np.pi) / (2 * np.pi)
+    n, best = int(PART_MIN * FPS), None
+    for i in range(n, len(L) - n, 3):
+        err = sum(np.abs(u[s] - np.polyval(np.polyfit(t[s], u[s], 1), t[s])).sum() for s in (slice(0, i), slice(i, None)))
+        if best is None or err < best[0]:
+            best = err, i
+    if best is None:
+        return None
+    i = best[1]
+    two = [solve(L[:i], lo, i / FPS), solve(L[i:], float(t[i] - .5 / FPS), (len(L) - i) / FPS)]
+    on = lambda r, x: ((x - r["one"]) / r["per"] * 8) % 8                   # noqa: E731
+    if not all(passed(r) for r in two) or abs(two[0]["per"] / two[1]["per"] - 1) > .06 or abs(abs(wrap(on(two[1], t[i]) - on(two[0], t[i]))) - HALF_BEATS) > HALF_TOL:
+        return None
+    like = [L[np.arange(len(L)), np.minimum((on(r, t) / 8 * NB).astype(int), NB - 1)] for r in two]
+    five = two[1]["one"] - two[1]["per"] / 2
+    cuts = [five + k * two[1]["per"] for k in range(-3, 4) if abs(five + k * two[1]["per"] - t[i]) <= 1.5 * two[1]["per"]]      # 後ろの線は 5 から始める
+    cut = max(cuts, key=lambda c: like[0][t < c].sum() + like[1][t >= c].sum())
+    return two, float(cut) - .02
+
+
 def estimate(npz, tracks, use=None, run=None, tempo=None):
     e, w, m = evidence(npz, tracks, use, run)
     lo, hi = m["use"]
-    r = solve(loglik(e, w, model(), lo, hi), lo, hi - lo, tempo if tempo and P_MIN <= tempo <= P_MAX else None)
+    L = loglik(e, w, model(), lo, hi)
+    r = solve(L, lo, hi - lo, tempo if tempo and P_MIN <= tempo <= P_MAX else None)
+    more = {}
+    if not tempo and r["bend"] > MAX_BEND and r["sure"] >= MIN_SURE and r["low"] >= MIN_LOW:      # 1 本で数えた良さ（sigma）は、ずれのある動画では低くて当たり前
+        got = split(L, lo, r["_beat"])
+        if got:
+            r = dict(got[0][0], **{k: min(q[k] for q in got[0]) for k in ("sigma", "sure", "low")})
+            more = {"parts": [{"to": to, "count1Sec": round(q["one"], 2), "period8Sec": round(q["per"], 4)} for q, to in zip(got[0], (round(got[1], 2), None))]}
     ok, first, per = passed(r), round(r["one"], 2), round(r["per"], 4)
     return {"status": "ok" if ok else "unknown", "count1Sec": first if ok else None, "period8Sec": per if ok else None,
             "sigma": round(r["sigma"], 1), "sure": round(r["sure"], 2), "sureLow": round(r["low"], 2), "bendBeats": round(r["bend"], 2),
             "moves": len(e["pass"]) + len(e["start"]), "_guess": {"count1Sec": first, "period8Sec": per},
-            "use": [round(x, 2) for x in m["use"]], "sway": [[round(y, 1) for y in x] for x in m["sway"]]}
+            "use": [round(x, 2) for x in m["use"]], "sway": [[round(y, 1) for y in x] for x in m["sway"]], **more}
 
 
 if __name__ == "__main__":

@@ -19,18 +19,27 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import count_line as cl      # noqa: E402
 import count_moves as cm    # noqa: E402
 
 CW, CH, COLS, ROWS = 236, 328, 8, 4
 LABEL = ["5", "5&", "6", "6&", "7", "7&", "8", "8&", "1", "1&", "2", "2&", "3", "3&", "4", "4&"]
 
 
-def plan(segs, count1=None, period=None, step=0.1):
+def plan(segs, count1=None, period=None, step=0.1, main=None):
     """コマの予定 [(時刻, 文字)] と、8 カウントの頭（5 の時刻）。区間の外の時刻は None の文字で埋める。
     カウントを書くのは 1 を当てた区間（いちばん長いもの）だけ。ほかの区間は秒だけ"""
     if count1 is None or not period:
         return [(float(t), f"{t:.1f}") for a, b in segs for t in np.arange(a, b, step)], []
-    main = max(segs, key=lambda s: s[1] - s[0])
+    main = main or max(segs, key=lambda s: s[1] - s[0])
+    if getattr(count1, "parts", ()):                       # 途中で 4 拍足した動画: 線ごとに作ってつなぐ（境目の段は途中で終わる）
+        cells, heads = [], []
+        for a, b, o, p in cl.parts(count1, period):
+            part = cl.clip(segs, a, b)
+            if part:
+                c, h = plan(part, o, p, step, (max(main[0], a), min(main[1], b)))
+                cells, heads = cells + c, heads + h
+        return cells, heads
     five = count1 - period / 2
     five -= np.ceil((five - segs[0][0]) / period) * period
     cells, heads = [], []
@@ -95,7 +104,7 @@ def main(video, npz, tracks, out, count1=None, period=None, segs=None):
         if part:
             index.append({"file": name, "from": round(float(part[0][0]), 2), "to": round(float(part[-1][0]), 2), "bars5": heads[s // 16:s // 16 + 2]})
     with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as fh:
-        json.dump({"count1Sec": count1, "period8Sec": period, "segments": [[round(x, 2) for x in s] for s in segs], "sheets": index},
+        json.dump({"count1Sec": count1, "period8Sec": period, "parts": cl.dump(count1, period), "segments": [[round(x, 2) for x in s] for s in segs], "sheets": index},
                   fh, ensure_ascii=False, indent=1)
     return index
 

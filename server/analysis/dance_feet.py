@@ -9,6 +9,7 @@ import warnings
 
 import numpy as np
 
+import count_line as cl      # noqa: E402
 import dance_track as dt
 
 LAND = ((1, 3, 6), (2, 5, 7))          # 男の左足 / 右足が着くカウント（女は逆）
@@ -36,7 +37,10 @@ def support(t, count1, beat, man):
     """(その時刻に踏んでいるはずの足 0 = 左 / 1 = 右, 確かさ 0〜1)。足を替える境目ほど当てにしない。
     3〜5 と 7〜1 は使わない（早めに乗り換えて、反対の足を蹴り上げて回ることがある）"""
     edges, foot = np.array([1, 2, 3, 5, 6, 7, 9.0]), np.array([0, 1, 0, 1, 0, 1])
-    b = ((np.asarray(t) - count1) / beat) % 8 + 1
+    b = np.zeros(len(t))
+    for lo, hi, one, per in cl.parts(count1, 8 * beat):
+        m = (t >= lo) & (t < hi)
+        b[m] = ((t[m] - one) / (per / 8)) % 8 + 1
     k = np.clip(np.searchsorted(edges, b, side="right") - 1, 0, 5)
     u = (b - edges[k]) / (edges[k + 1] - edges[k])
     return (foot[k] if man else 1 - foot[k]), np.clip(np.minimum(u, 1 - u) * 4, 0, 1) * (edges[k + 1] - edges[k] < 1.5)
@@ -186,9 +190,11 @@ def anchors(r, p, q, floor, count1, beat):
                 continue
             out[f].append([i, j, x, bz + float(depth(x - bx, yaw, f, far))])
         ok = np.isfinite(q[:, f, 0])
-        for bar in range(int((g[0] - count1) // (8 * beat)) - 1, int((g[-1] - count1) // (8 * beat)) + 2):
-            for c in LAND[f if p == 0 else 1 - f]:              # 写っていない一歩は、カウントの型で体の下に置く
-                t = count1 + (bar * 8 + c - 1 + EARLY.get(c, 0)) * beat
+        for lo, hi, one, per in cl.parts(count1, 8 * beat):
+            for t in [one + (bar + (c - 1 + EARLY.get(c, 0)) / 8) * per for bar in range(int((g[0] - one) // per) - 1, int((g[-1] - one) // per) + 2)
+                      for c in LAND[f if p == 0 else 1 - f]]:   # 写っていない一歩は、カウントの型で体の下に置く
+                if not lo <= t < hi:
+                    continue
                 i, j = (int(np.clip(round((v - g[0]) * dt.FPS), 0, n - 1)) for v in (t, t + .8 * beat))
                 if j - i < STEP_MIN or ok[max(0, i - 4):j + 1].mean() > .4 or any(a[0] <= j + 3 and a[1] >= i - 3 for a in out[f]):
                     continue

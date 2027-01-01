@@ -1957,6 +1957,12 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
         k0 = math.floor((0 - phase) / period) - 1
         k1 = math.ceil((max(duration, starts[-1]) - phase) / period) + 1
         heads = [phase + k * period for k in range(k0, k1 + 1)]
+        if tempo_src == "feet" and not manual_phase_used and est.get("parts"):   # 途中で 4 拍足した動画: 線が替わった所から、後ろの線の頭
+            import count_line
+            one, per = count_line.make(est)
+            heads = [t for a, b, o, p in count_line.parts(one, per)
+                     for t in (o + k * p for k in range(math.floor(-o / p) - 1, math.ceil((max(duration, starts[-1]) - o) / p) + 2))
+                     if (a == float("-inf") or t - p / 2 >= a - .1) and t - p / 4 < b]
 
     if checked and len({nearest_head(heads, m["start"]) for m in moves}) == len(moves):
         # 仕上げの行は、もう 8 カウントに 1 行ずつ・測った通過と突き合わせ済み。通過の時刻で寄せ直すと、技が隣の 8 カウントへずれる

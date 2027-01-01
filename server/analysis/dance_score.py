@@ -21,6 +21,7 @@ import warnings
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import count_line as cl      # noqa: E402
 import dance_feet as df      # noqa: E402
 import dance_solid          # noqa: E402
 import dance_track as dt     # noqa: E402
@@ -44,6 +45,8 @@ HEIGHT = {"low": .92, "waist": 1.10, "chest": 1.22, "shoulder": 1.38, "face": 1.
 
 def steps(r, count1, period):
     """[(着く時刻, 人, 足, x, z, カウント)]。足は体の下に置き、写真で踏んだ横の位置が取れた歩はそこへ合わせる"""
+    if getattr(count1, "parts", ()):
+        return sorted(q for a, b, o, p in cl.parts(count1, period) for q in steps(r, o, p) if a <= q[0] < b)
     g, beat, out = r["t"], period / 8, []
     for p in (0, 1):
         sgn = 1 if p == 0 else -1
@@ -417,7 +420,7 @@ def score(npz, tracks, count1=None, period=None, use=None, hands=None, hints=Non
         i = j + 1
     st = steps(r, count1, period) if count1 is not None and period else []
     return {"version": 1, "from": round(float(r["t"][0]), 3), "to": round(float(r["t"][-1]), 3), "fps": dt.FPS,
-            "count1": count1, "period8": period, "leader": who[0], "follower": who[1], "hands": links,
+            "count1": count1, "period8": period, **({"parts": cl.dump(count1, period)} if getattr(count1, "parts", ()) else {}), "leader": who[0], "follower": who[1], "hands": links,
             "steps": [[round(t - float(r["t"][0]), 3), p, f, round(x, 3), round(z, 3), c] for t, p, f, x, z, c in st]}, r
 
 

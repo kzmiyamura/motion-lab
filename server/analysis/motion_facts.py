@@ -24,6 +24,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import count_line as cl      # noqa: E402
 
 FAR = .12            # 2 人の左右がこれより離れたら、どちら側にいるかが決まる [m]
 MIN_TURN = .4        # これより小さい向き直りは書かない（回転）
@@ -57,6 +58,7 @@ def passes(r):
 
 def label(t, one, per):
     """写真の左上と同じ書き方（半拍きざみ）: カウント 2.4 → 「2&」"""
+    one, per = cl.at(one, per, t)
     h = int(round((t - one) / per * 16)) % 16
     return f"{h // 2 + 1}{'&' if h % 2 else ''}"
 
@@ -101,6 +103,8 @@ def line(q, one=None, per=None):
 def bars(segments, one, per):
     """写真の 2 段（5-6-7-8 と 1-2-3-4）ごとの区間 [(1 の時刻, から, まで)]"""
     out = []
+    if getattr(one, "parts", ()):
+        return [r for a, b, o, p in cl.parts(one, per) for r in bars(cl.clip(segments, a, b), o, p)]
     for a, b in segments:
         k = int(np.floor((a - one) / per + .5))
         while one + (k - .5) * per < b:

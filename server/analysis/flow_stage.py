@@ -4,10 +4,13 @@
 
 1. foot_extract.py で細かい骨格を取る（out/foot.npz。あれば取り直さない。前に同じ動画で取ったものが --foot-cache にあれば写す）
 2. scene で踊りの区間を決める（一時停止・編集の切れ目・頭に戻った後を外す）→ summary.danceSegments
-3. count_estimate で無音でも「1」を出す → summary.countEstimate（合格しなければ status="unknown"）
-4. make_flow_sheets で、踊りの区間の頭から終わりまでの続き写真を out/flow/ に書く。「1」が分かれば 5〜4 の 8 カウントごとにそろえる
+3. dance_track で全コマを通した 2 人の動きを作る → summary.danceTurns / dancePath
+4. count_estimate で無音でも「1」を出す → summary.countEstimate（合格しなければ status="unknown"）。
+   人が確かめた「1」（--counts の置き場）があればそちらを使い、音から決めた「1」と食い違えば音の方を直す（settle_count）
+5. make_flow_sheets で、踊りの区間の頭から終わりまでの続き写真を out/flow/ に書く。「1」が分かれば 5〜4 の 8 カウントごとにそろえる
 
 Usage: python flow_stage.py <video> <yolo_model> <measurements.json> [--foot=既にある foot.npz] [--foot-cache=<動画ごとの置き場.npz>]
+       [--counts=<動画ごとの、人が確かめた「1」.json>]
 """
 import json
 import os
@@ -17,6 +20,58 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+
+
+def confirmed_count(est, path):
+    """人が確かめた「1」{"sec": 時刻, "count": その時刻のカウント, "period8Sec": 8 カウントの秒, "by": 誰が}（動画ごとに 1 つ。解析し直しても残る）。
+    足と技の答えが合っていれば、そちら（動画全体に当てたもの）のまま。数字が出せない・0.7 拍より違うなら、確かめた方を使う"""
+    if not path or not os.path.exists(path):
+        return est
+    with open(path, encoding="utf-8") as f:
+        c = json.load(f)
+    per = est["period8Sec"] or c["period8Sec"]
+    one = c["sec"] - (c.get("count", 1) - 1) / 8 * per
+    if est["status"] == "ok" and abs(((est["count1Sec"] - one) / per + .5) % 1 - .5) * 8 <= .7:
+        return dict(est, confirmedBy=c.get("by"))
+    per = c["period8Sec"]
+    one = c["sec"] - (c.get("count", 1) - 1) / 8 * per
+    lo = (est.get("use") or [0])[0]
+    return dict(est, status="ok", count1Sec=round(one - ((one - lo) // per) * per, 2), period8Sec=per, confirmedBy=c.get("by"))
+
+
+def settle_count(data, est, guess=None):
+    """音の拍（beatGrid）がある動画: 拍の位置は音のまま、どれが「1」かを足と技で決めたものに合わせる。
+    楽器の打点から決まった「1」が 1 拍以内で合っていれば、音のまま。1 周の長さが違えば、後から付けた別の曲なので音は使わない。
+    足と技で決めきれなかった動画では、その一番ありそうな答え（guess）とも合わない音の「1」は信用しない（1 と 5 の取り違え・スロー再生）"""
+    import beat_phase
+    import normalize_routine as nr
+    import set_downbeat
+    s = data["summary"]
+    beats, g, down = nr.grid_from_beats(s), s.get("beatGrid"), nr.downbeat_from_beats(s)
+    sure = est.get("status") == "ok"
+    a = est if sure else guess
+    if not beats or not a or not est.get("use"):
+        return
+    per, mid = beats[0], sum(est["use"]) / 2
+    one = a["count1Sec"] + round((mid - a["count1Sec"]) / a["period8Sec"]) * a["period8Sec"]      # 動画の真ん中に近い「1」
+    same_song = abs(a["period8Sec"] / per - 1) <= .015
+    near = same_song and down and abs(((one - down["sec"]) / per + .5) % 1 - .5) * 8 <= 1
+    if not sure:
+        if down and not near:
+            down.update(confidence=.3, doubt="feet")
+        return
+    if not same_song:
+        s["beatGridUnused"], s["beatGrid"], s["beatGridReason"] = g, None, "other-song"
+        return
+    if near and down.get("source") in nr.TRUSTED_DOWNBEAT_SOURCES:
+        return
+    half, first = per / 16, beats[2]
+    db = set_downbeat.apply(data, first + round((one - first) / half) * half, "足と技から（count_estimate.py）")
+    db.update(source="feet", confidence=.9, barConfidence=.9, phraseConfidence=.9,
+              evidence={"feet": {k: est.get(k) for k in ("sigma", "sure", "confirmedBy")}})
+    for e in s.get("events") or []:
+        if isinstance(e.get("t"), (int, float)):
+            e["count"] = round(beat_phase.count_of(e["t"], db["sec"], per / 8), 2)
 
 
 def sheet_count(summary, est):
@@ -50,27 +105,22 @@ def skeleton(video, model, foot, cache=None):
         os.replace(cache + ".tmp", cache)
 
 
-def main(video, model, meas, foot=None, cache=None):
+def main(video, model, meas, foot=None, cache=None, counts=None):
     out = os.path.dirname(os.path.abspath(meas))
     tracks = meas[:-len(".json")] + ".tracks.json"
     foot = foot or os.path.join(out, "foot.npz")
     skeleton(video, model, foot, cache)
     import count_estimate
     import make_flow_sheets
+    import normalize_routine as nr
     import scene
     sc = scene.load(video, os.path.join(out, "scene.npz"))
     segs = sc["segments"]
-    try:
-        est = count_estimate.estimate(foot, tracks, use=scene.main_segment(sc))
-    except Exception as e:   # 手がかりが足りない動画。写真だけは作る
-        print(f"count estimate failed: {e}", file=sys.stderr)
-        est = {"status": "unknown", "count1Sec": None, "period8Sec": None}
-    est = {k: v for k, v in est.items() if not k.startswith("_")}
     with open(meas, encoding="utf-8") as f:
         data = json.load(f)
     s = data.setdefault("summary", {})
-    s["countEstimate"] = est
     s["danceSegments"] = [[round(x, 2) for x in g] for g in segs]
+    runs = []
     try:   # 全コマを通した 2 人の動き。誰がいつどちらへ回ったか（読み取りの向きを確かめる）と、立ち位置・向き（行の「始 → 終」を書く）
         import dance_track
         runs = [dance_track.track(foot, tracks, g) for g in segs or [None]]
@@ -78,6 +128,19 @@ def main(video, model, meas, foot=None, cache=None):
         s["dancePath"] = [dance_track.path_list(r) for r in runs]
     except Exception as e:
         print(f"dance turns failed: {e}", file=sys.stderr)
+    main_seg = scene.main_segment(sc)
+    beats = nr.grid_from_beats(s)
+    try:
+        est = count_estimate.estimate(foot, tracks, use=main_seg, run=runs[segs.index(main_seg)] if runs and main_seg else None,
+                                      tempo=beats[0] if beats else None)
+    except Exception as e:   # 手がかりが足りない動画。写真だけは作る
+        print(f"count estimate failed: {e}", file=sys.stderr)
+        est = {"status": "unknown", "count1Sec": None, "period8Sec": None, "use": list(main_seg or [0, 0])}
+    print(f"count: {json.dumps(est, ensure_ascii=False)}", flush=True)
+    guess = est.pop("_guess", None)
+    est = confirmed_count(est, counts)
+    s["countEstimate"] = est
+    settle_count(data, est, guess)
     one, period = sheet_count(s, est)
     tmp = meas + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -90,4 +153,4 @@ def main(video, model, meas, foot=None, cache=None):
 if __name__ == "__main__":
     a = [x for x in sys.argv[1:] if not x.startswith("--")]
     o = dict(x[2:].split("=", 1) for x in sys.argv[1:] if x.startswith("--"))
-    main(*a[:3], foot=o.get("foot"), cache=o.get("foot-cache"))
+    main(*a[:3], foot=o.get("foot"), cache=o.get("foot-cache"), counts=o.get("counts"))

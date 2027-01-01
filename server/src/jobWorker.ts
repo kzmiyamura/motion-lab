@@ -306,7 +306,8 @@ export async function runJob(job: AnalysisJobRow): Promise<void> {
     if (preset.stages.flowSheets && FLOW_SHEETS && existsSync(ctx.measurementsPath)) {
       try {
         await runPython([path.resolve(__dirname, '../analysis/flow_stage.py'), ctx.videoPath, ctx.modelPath, ctx.measurementsPath,
-          `--foot-cache=${path.resolve(__dirname, '../storage/foot', `${job.video_id}.npz`)}`], signal);
+          `--foot-cache=${path.resolve(__dirname, '../storage/foot', `${job.video_id}.npz`)}`,
+          `--counts=${path.resolve(__dirname, '../storage/counts', `${job.video_id}.json`)}`], signal);
       } catch (e) {
         if (signal.aborted) throw e;
         rmSync(path.join(outDir, 'flow'), { recursive: true, force: true });

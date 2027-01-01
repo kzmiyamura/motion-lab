@@ -187,6 +187,15 @@ class ManualDownbeatTest(unittest.TestCase):
             self.assertAlmostEqual(k, round(k), places=2)
         self.assertEqual(res["routine"]["grid"]["downbeatSource"], "manual")
 
+    def test_normalize_keeps_heads_settled_by_feet(self):
+        # 音の拍の上で、足と技から「1」を決めたもの（flow_stage.settle_count）も、通過の位置で頭を動かさない
+        res = self._res()
+        normalize(res, self._summary("feet"), duration=26.0)
+        for m in res["routine"]["moves"]:
+            k = (m["start"] - 1.75) / 4.0
+            self.assertAlmostEqual(k, round(k), places=2)
+        self.assertEqual(res["routine"]["grid"]["downbeatSource"], "feet")
+
     def test_normalize_still_phase_fixes_dance_heads(self):
         # 同じ入れ替わりでも踊りの手がかりで決めた downbeat は従来どおり通過の位置で頭を動かす（比較用）
         res = self._res()

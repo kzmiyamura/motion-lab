@@ -18,6 +18,7 @@ NAME, SIDEWAYS, RULE = .08, .12, .12   # 1 コマの重み: 骨格の名前と�
 STEP_MIN = 3                           # これより短く止まっただけなら踏んでいない [コマ]
 SKIM = .02                             # 踏み替えの一瞬、低い方の足が床から離れてよい高さ [m]
 REACH = .42                            # 体からの前後の上限 [m]
+FAR = .46                              # 体の真下から足までの上限 [m]
 WIDE, LONG, SEEN = .10, .28, .15       # 足の奥行きを決めるときの幅 [m]: 体の横幅から外れる / 体の前後に開く / 画面の高さから出した奥行きの誤差
 UNDER = .28                            # 相手の体の真ん中からこれより近くへ踏み込まない（脚どうしが刺さる）[m]
 APART, CROSS = .14, .24                # 両足首の間隔 [m]: 並んでいるとき / 交差しているとき（前後）
@@ -217,10 +218,14 @@ def path(r, p, f, q, marks, floor):
     out, ok = np.zeros((n, 3)), np.isfinite(q).all(1)
     s = np.stack([dt._smooth(dt._bridge(q[:, c]), .025) for c in (0, 1)], 1)
     marks = [list(a) for a in marks]
+    for i in (0, n - 1):                                        # 最初に踏む前・最後に踏んだ後も、写真の動き（無ければ体の下）で運ぶ
+        if not marks[0][0] <= i <= marks[-1][1]:
+            yaw, sg = r["yaw"][i, p], 1 if f == 0 else -1
+            x = s[i, 0] if ok[i] else r["x"][i, p] + sg * SIDE * np.cos(yaw)
+            marks.insert(0 if i == 0 else len(marks), [i, i, float(x), float(r["z"][i, p] + depth(x - r["x"][i, p], yaw, f))])
     for a, b in zip(marks, marks[1:]):                          # 運ぶ時間が短すぎて足が瞬間移動しないように、前の一歩を早く離す
         if b[0] - a[1] < SWING and np.hypot(a[2] - b[2], a[3] - b[3]) > .08:
             a[1] = max(a[0], b[0] - SWING)
-    out[:marks[0][0], :2], out[marks[-1][1]:, :2] = marks[0][2:], marks[-1][2:]
     for a in marks:
         out[a[0]:a[1] + 1, :2] = a[2:]
     for a, b in zip(marks, marks[1:]):
@@ -258,5 +263,8 @@ def feet(r, count1=None, period=None):
         marks = anchors(r, p, q, floor, one, beat)
         for f in (0, 1):
             out[:, p, f] = path(r, p, f, q[:, f], marks[f], floor)
+    body = np.stack([r["x"], r["z"]], 2)[:, :, None]           # 体から離れすぎた足は引き寄せる（届かせるために腰が落ち、しゃがんで見えた）
+    off = out[..., :2] - body
+    out[..., :2] = body + off * np.minimum(1, FAR / np.maximum(np.linalg.norm(off, axis=3, keepdims=True), 1e-6))
     out[..., 2] -= np.maximum(out[..., 2].min(2, keepdims=True) - SKIM, 0)      # サルサは跳ばない。どちらかの足は必ず床すれすれにある
     return out

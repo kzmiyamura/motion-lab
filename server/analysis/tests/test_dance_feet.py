@@ -73,6 +73,15 @@ class Feet(unittest.TestCase):
             self.assertGreaterEqual(int((np.diff((F[:, 0, f, 2] > .005).astype(int)) == 1).sum()), 4)      # 歩いている
         self.assertLess(np.abs(F[:, :, :, 0] - r["x"][:, :, None]).max(), .2)           # 体の下
 
+    def test_feet_stay_with_the_body_from_the_first_frame(self):
+        # 動画の頭の 1.5 秒は、2 人とも足を止めずに横へ 1.2m 進む
+        def walk(xy):
+            xy[..., 0] += (1.2 * np.clip(G / 1.5, 0, 1) - 1.2)[:, None, None]
+        r = scene(walk)
+        r["x"] = r["x"] + (1.2 * np.clip(G / 1.5, 0, 1) - 1.2)[:, None]
+        F = df.feet(r, 0.0, 8 * BEAT)
+        self.assertLess(np.abs(F[..., 0] - r["x"][:, :, None]).max(), .25)
+
     def test_no_count(self):
         self.assertTrue(np.isfinite(df.feet(scene(swing))).all())
 

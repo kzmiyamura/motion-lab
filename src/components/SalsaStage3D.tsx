@@ -5,7 +5,7 @@ import { MocapFigure, type MotionClip } from './MocapFigure';
 import { buildScriptedCBL, buildScriptedBasic } from '../engine/scriptedClip';
 import { composeRoutine } from '../engine/routineClip';
 import { ROUTINE_EVENT, takePendingRoutine, type ScorePlay } from '../engine/routineBus';
-import { scoreClip } from '../engine/scoreClip';
+import { countAt, scoreClip } from '../engine/scoreClip';
 import { StageVideo } from './StageVideo';
 import { CoupleFigure } from './CoupleFigure';
 import { detectFace, loadFaces, saveFaces, EMPTY_FACES, type FaceSlots } from '../engine/faceAvatar';
@@ -265,7 +265,7 @@ export const VIEW_PRESETS: Record<string, View> = {
   背面: { az: Math.PI, el: 0.13, dist: 4.3 },
 };
 const TARGET = new THREE.Vector3(0, 0.95, 0);
-const SIDE_ASPECT = 0.52;      // この縦横比（横 ÷ 縦）より細い枠では、横の広さが変わらないように引く
+const SIDE_ASPECT = 0.58;      // この縦横比（横 ÷ 縦）より細い枠では、横の広さが変わらないように引く
 export const EL_MIN = -0.2, EL_MAX = 1.45, DIST_MIN = 1.8, DIST_MAX = 9;
 
 /**
@@ -329,6 +329,8 @@ export function SalsaStage3D() {
   });
   /** 動画から作った譜面を再生中なら、その中身（元の動画・技の行） */
   const [play, setPlay] = useState<ScorePlay | null>(null);
+  const playRef = useRef<ScorePlay | null>(null);
+  playRef.current = play;
   const centerRef = useRef<(() => [number, number]) | null>(null);
   const [playing, setPlaying] = useState(false);
   const [bpm, setBpm] = useState(170);
@@ -423,7 +425,8 @@ export function SalsaStage3D() {
   // クリップ時刻は毎フレーム更新されるので ref に直接書き、React state は表示用に間引く
   phRef.current.onClipTime = useCallback((t: number) => {
     clipTimeRef.current = t;
-    setClipT((prev) => (Math.abs(prev - t) > 0.1 ? t : prev));
+    const s = playRef.current?.score;
+    setClipT((prev) => (Math.abs(prev - t) > 0.1 || (s && countAt(s, prev) !== countAt(s, t)) ? t : prev));
   }, []);
 
   // 再生中の技ラベル: クリップの events から直近のものを拾う
@@ -691,8 +694,18 @@ export function SalsaStage3D() {
       </div>
   );
 
+  // 動画から作った譜面: 今の技の行と、今のカウント
+  const nowRow = play ? play.rows.filter((r) => clipT >= r.start - play.score.from - 0.05).length - 1 : -1;
+  const count = play ? countAt(play.score, clipT) : null;
+
   return (
     <div className={styles.wrap}>
+      {play && (
+        <p className={styles.head} data-testid="stage-head">
+          <span>{nowRow >= 0 ? `${nowRow + 1}. ${play.rows[nowRow].name}` : ''}</span>
+          {count !== null && <b className={count % 4 === 0 ? styles.rest : undefined}>{count}</b>}
+        </p>
+      )}
       <div className={play?.videoUrl ? styles.pair : undefined}>
       {play?.videoUrl && (
         <StageVideo
@@ -761,8 +774,8 @@ export function SalsaStage3D() {
         <div className={styles.overlay}>
           <span className={styles.badge}><i className={styles.dotL} />リーダー</span>
           <span className={styles.badge}><i className={styles.dotF} />フォロワー</span>
-          <span className={styles.now}>{nowLabel}</span>
-          {clipMode !== 'off' && (
+          {!play && <span className={styles.now}>{nowLabel}</span>}
+          {!play && clipMode !== 'off' && (
             <span className={styles.badge}>
               {clipMode === 'hybrid' ? '動画のモーション' : '復元データ（デバッグ）'}
               {' '}{clipT.toFixed(1)}s / {clip?.duration.toFixed(1)}s
@@ -774,10 +787,8 @@ export function SalsaStage3D() {
       {play && play.rows.length > 0 && (
         <div className={styles.moves}>
           {play.rows.map((r, i) => {
-            const at = r.start - play.score.from, next = play.rows[i + 1];
-            const on = clipT >= at - 0.05 && (!next || clipT < next.start - play.score.from - 0.05);
             return (
-              <button key={i} className={`${styles.moveBtn} ${on ? styles.moveOn : ''}`} onClick={() => seek(at)}>
+              <button key={i} className={`${styles.moveBtn} ${i === nowRow ? styles.moveOn : ''}`} onClick={() => seek(r.start - play.score.from)}>
                 <i>{i + 1}</i>{r.name}
               </button>
             );

@@ -290,7 +290,7 @@ function MovePage({ row, onSee3D }: { row: SheetRow; onSee3D?: (row: SheetRow) =
       {row.plainHands && <p className={sheetStyles.plainHands} data-testid="plain-hands">{row.plainHands}</p>}
       {row.endHand && <p className={sheetStyles.endHand} data-testid="end-hand">{row.endHand}</p>}
       {row.handNote && <p className={styles.facts}>⚠ {row.handNote}</p>}
-      {row.startPos && <p className={styles.facts} data-testid="start-pos">{row.startPos}</p>}
+      {row.startPos && <p className={styles.facts} data-testid="start-pos">始まりの{row.startPos}</p>}
       {facts && <p className={styles.facts}>{facts}</p>}
       {row.leaderTurn && <p className={styles.facts}>{row.leaderTurn}</p>}
       {row.diagram && <div className={styles.diagram}><MoveDiagram data={row.diagram} /></div>}

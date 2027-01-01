@@ -205,12 +205,36 @@
 }
 @media (max-width: 640px) {
   .video { height: auto; max-height: 62vh; }
-  .pair .stage { height: 100%; }
+  /* 高さは隣の動画に合わせる。絵の大きさが枠を押し広げないよう、中身は枠に貼り付ける */
+  .pair .stage { height: auto; min-height: 44vh; }
+  .pair .stage > div:first-child { position: absolute !important; inset: 0; }
   .pair .overlay { top: 6px; left: 6px; gap: 4px; }
   .pair:has(.videoWide) { grid-template-columns: 1fr; }
   .pair:has(.videoWide) .video { height: auto; }
   .pair:has(.videoWide) .stage { height: 44vh; }
 }
+
+/* 今の技の名前と、今のカウント（休みの 4・8 は薄く）。名前が 2 行になっても絵が上下しない高さを取る */
+.head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  min-height: 2.6em;
+  font-size: 0.9rem;
+  font-weight: 800;
+  line-height: 1.3;
+}
+.head b {
+  margin-left: auto;
+  min-width: 1.2em;
+  text-align: center;
+  font-size: 2.1rem;
+  line-height: 1;
+  color: #ffe13c;
+  font-variant-numeric: tabular-nums;
+}
+.head .rest { opacity: 0.4; }
 
 /* 技の行。押すとその技から */
 .moves {

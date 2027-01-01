@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { parseDanceScore, scoreClip, type DanceScore, type ScoreBody } from '../engine/scoreClip';
+import { countAt, parseDanceScore, scoreClip, type DanceScore, type ScoreBody } from '../engine/scoreClip';
 import { CoupleSolver, buildRigObjects, type Rig } from '../engine/coupleSolver';
 import { wristWorld } from '../engine/rigMetrics';
 
@@ -107,6 +107,12 @@ describe('踊りの譜面 → 3D', () => {
       run(make({ look }), (rigs, t) => { if (t < 2.5) last = (rigs[1].head.rotation.y + rigs[1].spine.rotation.y) * 180 / Math.PI; });
       expect(Math.abs(last - want)).toBeLessThan(8);
     }
+  });
+
+  it('今のカウントは 1〜8。1 の前も逆に数え、分からない動画は出さない', () => {
+    const s = { from: 1, count1: 2, period8: 4 };   // 1 拍 0.5 秒、譜面の頭から 1 秒が「1」
+    expect([0, 0.5, 0.99, 1, 1.49, 1.5, 4.5, 5].map((t) => countAt(s, t))).toEqual([7, 8, 8, 1, 1, 2, 8, 1]);
+    expect(countAt({ ...s, count1: null }, 3)).toBeNull();
   });
 
   it('カウントが分からない動画でも再生できる（拍の数字に頼らない）', () => {

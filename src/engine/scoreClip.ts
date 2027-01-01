@@ -40,6 +40,13 @@ export function parseDanceScore(json: unknown): DanceScore | null {
   return s && s.version === 1 && n > 2 && s.fps > 0 && ok(s.leader, n) && ok(s.follower, n) && Array.isArray(s.hands) && Array.isArray(s.steps) ? s : null;
 }
 
+/** 譜面の頭から t 秒のカウント（1〜8）。カウントの分からない動画は null */
+export function countAt(s: Pick<DanceScore, 'from' | 'count1' | 'period8'>, t: number): number | null {
+  if (s.count1 === null || !s.period8) return null;
+  const beat = Math.floor((s.from + t - s.count1) / (s.period8 / 8) + 1e-6);
+  return ((beat % 8) + 8) % 8 + 1;
+}
+
 const D2R = Math.PI / 180;
 const N_JOINTS = 19, LELB = 3, LWRI = 5, LEAR = 13, REAR = 14;
 const LEG_REACH = LEG_MAX * 0.985;      // 膝が伸び切らない長さ

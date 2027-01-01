@@ -213,7 +213,7 @@ export function ChoreoSheet({
               {row.plainHands && <p className={styles.plainHands} data-testid="plain-hands">{row.plainHands}</p>}
               {row.endHand && <p className={styles.endHand} data-testid="end-hand">{row.endHand}</p>}
               {row.handNote && <p className={styles.facts}>⚠ {row.handNote}</p>}
-              {row.startPos && <p className={styles.facts} data-testid="start-pos">{row.startPos}</p>}
+              {row.startPos && <p className={styles.facts} data-testid="start-pos">始まりの{row.startPos}</p>}
               {state && <StateStrip state={state} />}
               {/* 手は見出し、回転・通る側は図の下の説明に出る */}
               {!row.diagram && (row.turn || row.pass) && (

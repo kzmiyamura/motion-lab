@@ -23,13 +23,21 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 
-def confirmed_count(est, path):
-    """人が確かめた「1」{"sec": 時刻, "count": その時刻のカウント, "period8Sec": 8 カウントの秒, "by": 誰が}（動画ごとに 1 つ。解析し直しても残る）。
-    足と技の答えが合っていれば、そちら（動画全体に当てたもの）のまま。数字が出せない・0.7 拍より違うなら、確かめた方を使う"""
+def taught(path):
+    """人がその動画について教えてくれたこと（動画ごとに 1 つ。解析し直しても残る）。どれも省ける:
+    sec・count・period8Sec = カウントの位置（confirmed_count）、facts = [{"t": 秒, "say": 文}]（t の無いものは動画全体のこと）、
+    use = [[から, まで]] = 踊りとして読む区間（スローの解説などを外す）、by = だれが確かめたか"""
     if not path or not os.path.exists(path):
-        return est
+        return {}
     with open(path, encoding="utf-8") as f:
-        c = json.load(f)
+        return json.load(f)
+
+
+def confirmed_count(est, c):
+    """人が確かめた「1」{"sec": 時刻, "count": その時刻のカウント, "period8Sec": 8 カウントの秒}。
+    足と技の答えが合っていれば、そちら（動画全体に当てたもの）のまま。数字が出せない・0.7 拍より違うなら、確かめた方を使う"""
+    if not isinstance(c.get("sec"), (int, float)):
+        return est
     per = est["period8Sec"] or c["period8Sec"]
     one = c["sec"] - (c.get("count", 1) - 1) / 8 * per
     if est["status"] == "ok" and abs(((est["count1Sec"] - one) / per + .5) % 1 - .5) * 8 <= .7:
@@ -116,12 +124,13 @@ def main(video, model, meas, foot=None, cache=None, counts=None):
     import motion_facts
     import normalize_routine as nr
     import scene
-    sc = scene.load(video, os.path.join(out, "scene.npz"))
-    segs = sc["segments"]
+    told = taught(counts)
+    segs = [tuple(g) for g in told.get("use") or scene.load(video, os.path.join(out, "scene.npz"))["segments"]]
     with open(meas, encoding="utf-8") as f:
         data = json.load(f)
     s = data.setdefault("summary", {})
     s["danceSegments"] = [[round(x, 2) for x in g] for g in segs]
+    s["taught"] = told.get("facts") or []
     runs = []
     try:   # 全コマを通した 2 人の動き。誰がいつどちらへ回ったか（読み取りの向きを確かめる）と、立ち位置・向き（行の「始 → 終」を書く）
         import dance_track
@@ -131,7 +140,7 @@ def main(video, model, meas, foot=None, cache=None, counts=None):
         s["dancePasses"] = [q for r in runs for q in motion_facts.passes(r)]
     except Exception as e:
         print(f"dance turns failed: {e}", file=sys.stderr)
-    main_seg = scene.main_segment(sc)
+    main_seg = scene.main_segment({"segments": segs})
     beats = nr.grid_from_beats(s)
     try:
         est = count_estimate.estimate(foot, tracks, use=main_seg, run=runs[segs.index(main_seg)] if runs and main_seg else None,
@@ -141,7 +150,7 @@ def main(video, model, meas, foot=None, cache=None, counts=None):
         est = {"status": "unknown", "count1Sec": None, "period8Sec": None, "use": list(main_seg or [0, 0])}
     print(f"count: {json.dumps(est, ensure_ascii=False)}", flush=True)
     guess = est.pop("_guess", None)
-    est = confirmed_count(est, counts)
+    est = confirmed_count(est, told)
     s["countEstimate"] = est
     settle_count(data, est, guess)
     one, period = sheet_count(s, est)

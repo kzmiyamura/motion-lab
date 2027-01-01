@@ -115,5 +115,23 @@ class Report(unittest.TestCase):
         self.assertTrue(text.startswith("# ペアワーク（8 カウント × 4）\n\n多い技: CBL 2 回、女性のライトターン 1 回。\n\nリーダーは画面左。"))
 
 
+class Taught(unittest.TestCase):
+    S = {"danceSegments": [[0, 11]], "danceTurns": [], "dancePasses": [],
+         "taught": [{"t": 4.4, "say": "オープンブレイクからの逆CBL"}, {"say": "後半はスローの解説"}]}
+
+    def test_record_and_table_show_what_a_person_confirmed(self):
+        text = mf.record(self.S, 1.3, 2.6)
+        self.assertTrue(text.startswith(mf.TAUGHT))                     # 分けて読む動画でも全員に渡る所（最初の行の見出しより前）
+        self.assertLess(text.index("4.4 秒のあたり: オープンブレイクからの逆CBL"), text.index("### 1 ="))
+        self.assertIn("後半はスローの解説", text)
+        md, index = mf.table(self.S, [{"start": 1.3}, {"start": 3.9}], (), 1.3, 2.6)
+        rows = md.split("## 行 ")
+        self.assertIn("後半はスローの解説", rows[0])
+        self.assertEqual([i for i, r in enumerate(rows) if "オープンブレイクからの逆CBL" in r], [2])
+
+    def test_nothing_taught_changes_nothing(self):
+        self.assertNotIn(mf.TAUGHT, mf.record({**self.S, "taught": []}, 1.3, 2.6))
+
+
 if __name__ == "__main__":
     unittest.main()

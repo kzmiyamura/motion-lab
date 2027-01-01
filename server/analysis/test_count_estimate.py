@@ -65,15 +65,15 @@ d = tempfile.mkdtemp()
 p = os.path.join(d, "x.json")
 none = {"status": "unknown", "count1Sec": None, "period8Sec": None, "use": [3.0, 20.0]}
 good = {"status": "ok", "count1Sec": 3.6, "period8Sec": 2.6, "use": [3.0, 20.0]}
-assert flow_stage.confirmed_count(none, p) is none                                # 確かめたものが無い
+assert flow_stage.confirmed_count(none, flow_stage.taught(p)) is none                                # 確かめたものが無い
 json.dump({"sec": 11.6, "count": 1, "period8Sec": 2.66, "by": "本人"}, open(p, "w", encoding="utf-8"))
-x = flow_stage.confirmed_count(none, p)
+x = flow_stage.confirmed_count(none, flow_stage.taught(p))
 assert x["status"] == "ok" and abs(x["count1Sec"] - 3.62) < .01 and x["period8Sec"] == 2.66 and x["confirmedBy"] == "本人", x
-assert flow_stage.confirmed_count(good, p)["count1Sec"] == 3.6                     # 11.6 = 3.6 + 2.6 × 3.08（0.6 拍の差）→ 当てはめた方のまま
-x = flow_stage.confirmed_count(dict(good, count1Sec=4.9), p)                       # 半周ちがう → 確かめた方
+assert flow_stage.confirmed_count(good, flow_stage.taught(p))["count1Sec"] == 3.6                     # 11.6 = 3.6 + 2.6 × 3.08（0.6 拍の差）→ 当てはめた方のまま
+x = flow_stage.confirmed_count(dict(good, count1Sec=4.9), flow_stage.taught(p))                       # 半周ちがう → 確かめた方
 assert abs(x["count1Sec"] - 3.62) < .01, x
 json.dump({"sec": 2.87, "count": 6, "period8Sec": 2.444, "by": "本人"}, open(p, "w", encoding="utf-8"))
-x = flow_stage.confirmed_count(dict(none, use=[0.0, 20.0]), p)
+x = flow_stage.confirmed_count(dict(none, use=[0.0, 20.0]), flow_stage.taught(p))
 assert abs(x["count1Sec"] - (2.87 - 5 / 8 * 2.444)) < .01, x
 
 

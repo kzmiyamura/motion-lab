@@ -149,9 +149,22 @@ def moving(all_facts, rows, k, one, per):
     return out or ["- 回転も通過も無い"]
 
 
+TAUGHT = "**人が動画を見て確かめたこと（いちばん強い。測定や写真の読みと違っても、必ずこのとおりに書く）**"
+
+
+def taught(summary, pick):
+    """人が教えてくれたこと（flow_stage.taught の facts）のうち、時刻 t（動画全体のことなら None）が pick に合うものの行"""
+    when = lambda t: "" if t is None else f"{t:.1f} 秒のあたり: "               # noqa: E731
+    got = [f"- {when(q.get('t'))}{q['say']}" for q in summary.get("taught") or [] if pick(q.get("t"))]
+    return [TAUGHT, "", *got, ""] if got else []
+
+
 def record(summary, one=None, per=None):
     """読み取りの Claude に渡す「測った動きの記録」（Markdown の本文）"""
     fs, paths, segs = facts(summary), summary.get("dancePath"), summary.get("danceSegments") or []
+    told = taught(summary, lambda t: True)
+    if told:
+        return "\n".join(told) + "\n" + record({**summary, "taught": []}, one, per)
     if one is None or not per or not segs:
         return "\n".join(f"- {line(q)}" for q in fs) + "\n"
     rows, usual, out = bars(segs, one, per), usual_gap(paths), []
@@ -269,14 +282,14 @@ def table(summary, moves, hands=(), one=None, per=None, flow=None, close=None):
             mine[k] = min(got, key=lambda m: abs(m["start"] - row[0]))
             left.remove(mine[k])
     say = lambda t: label(t, one, per) if counted else f"{t:.1f} 秒"         # noqa: E731
-    out, index = [f"2 人の横の間は、この動画のふつうが {usual:.2f} m。" if usual else ""], []
+    out, index = [f"2 人の横の間は、この動画のふつうが {usual:.2f} m。" if usual else "", "", *taught(summary, lambda t: t is None)], []
     for k, row in enumerate(rows):
         mv, (_, a, b) = mine.get(k), row
         cells = [c for c in hands if a - beat * 1.1 <= c["t"] <= b + beat * 1.1]
         pics = [s["file"] for s in (flow or {}).get("sheets") or [] if s["to"] > a + .1 and s["from"] < b - .1]
         pics += [s["file"] for s in (close or {}).get("sheets") or [] if s["cells"] and s["cells"][-1]["t"] > a and s["cells"][0]["t"] < b]
         out += ["", f"## 行 {k + 1}　" + (f"1 = {row[0]:.2f} 秒（5 が {a:.1f} 秒、4 の終わりが {b:.1f} 秒）" if counted else f"{a:.1f}〜{b:.1f} 秒"), ""]
-        out += ([f"写真: {'、'.join(pics)}", ""] if pics else []) + ["**測った動き**", ""]
+        out += ([f"写真: {'、'.join(pics)}", ""] if pics else []) + taught(summary, lambda t: t is not None and a <= t < b) + ["**測った動き**", ""]
         where = place_line(paths, row, per) if counted else ""
         out += ([f"- 女性の位置（男性から見て画面の左右に何 m）: {where}"] if where else []) + moving(fs, rows, k, one, per)
         inside = [c for c in cells if a - .01 <= c["t"] < b + .01]

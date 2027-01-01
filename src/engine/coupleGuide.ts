@@ -52,6 +52,19 @@ function smooth(src: number[], win: number): Float32Array {
   return out;
 }
 
+/**
+ * 譜面のクリップ（engine/scoreClip.ts）は作るときに滑らかにしてあるので、ここではならさない。
+ * 二重にならすと、速いターンで体の向きだけが遅れ、体を基準に置いた足と腕がずれて、脚どうし・腕と頭が刺さる
+ */
+function filters(clip: MotionClip) {
+  const ready = clip.armTimeline?.source === 'score';
+  return {
+    even: (src: number[], win: number) => (ready ? new Float32Array(src) : smooth(src, win)),
+    mid: (src: number[], win: number) => (ready ? src : median(src, win)),
+    slow: (x: number[], z: number[], ts: number[], max: number): [number[], number[]] => (ready ? [x, z] : limitSpeed(x, z, ts, max)),
+  };
+}
+
 /** 中央値フィルタ。1〜2フレームだけ飛ぶ復元ノイズは、平均で均すと周りへ広がるだけで消えない */
 function median(src: number[], win: number): number[] {
   const out = new Array<number>(src.length);
@@ -285,8 +298,9 @@ export function buildGuide(clip: MotionClip, pid: number): Guide {
   fillByVelocity(wRaw[1], ts);
 
   // 単発の飛びを中央値で潰し、残りを人の速さへ頭打ちにしてから均す
-  const [lx, lz] = limitSpeed(median(xs, 5), median(zs, 5), ts, MAX_ROOT_SPEED);
-  const x = smooth(lx, 7), z = smooth(lz, 7), yaw = smooth(yaws, 7);
+  const { even, mid, slow } = filters(clip);
+  const [lx, lz] = slow(mid(xs, 5), mid(zs, 5), ts, MAX_ROOT_SPEED);
+  const x = even(lx, 7), z = even(lz, 7), yaw = even(yaws, 7);
   const speed = new Float32Array(ts.length);
   for (let i = 1; i < ts.length; i++) {
     const dt = ts[i] - ts[i - 1];
@@ -295,17 +309,17 @@ export function buildGuide(clip: MotionClip, pid: number): Guide {
       : speed[i - 1];
   }
   // 信頼度は値より広い窓で均す = 手続きアニメとの切り替わりが滑らかになる
-  const chan = (c: { v: number[]; w: number[] }): Chan => ({ v: smooth(c.v, 5), w: smooth(c.w, 11) });
+  const chan = (c: { v: number[]; w: number[] }): Chan => ({ v: even(c.v, 5), w: even(c.w, 11) });
   const ank = (a: ReturnType<typeof mkA>): AnkleChan => ({
-    x: smooth(a.x, 5), y: smooth(a.y, 5), z: smooth(a.z, 5), w: smooth(a.w, 11),
+    x: even(a.x, 5), y: even(a.y, 5), z: even(a.z, 5), w: even(a.w, 11),
   });
   const wch = (a: ReturnType<typeof mkA>): AnkleChan => ({
-    x: smooth(a.x, 3), y: smooth(a.y, 3), z: smooth(a.z, 3), w: smooth(a.w, 5),
+    x: even(a.x, 3), y: even(a.y, 3), z: even(a.z, 3), w: even(a.w, 5),
   });
 
   return {
-    ts: new Float32Array(ts), x, z, yaw, speed: smooth(Array.from(speed), 5),
-    hipY: smooth(hipYs, 7),
+    ts: new Float32Array(ts), x, z, yaw, speed: even(Array.from(speed), 5),
+    hipY: even(hipYs, 7),
     twist: chan({ v: twists, w: twistW }),
     headYaw: chan({ v: hYaw, w: hYawW }),
     ank: [ank(aRaw[0]), ank(aRaw[1])],
@@ -374,7 +388,8 @@ export function buildPair(clip: MotionClip, pid0: number, pid1: number): PairGui
 
   // 単発の飛びを中央値で潰してから、残った速すぎる回り込みを頭打ちにする。
   // 前向き・後ろ向きの2回かけて平均する（片方向だけだと遅れが片側に偏る）
-  const th1 = median(th, 5);
+  const { even, mid, slow } = filters(clip), ready = clip.armTimeline?.source === 'score';
+  const th1 = mid(th, 5);
   const limit = (src: number[], fwd: boolean) => {
     const out = src.slice();
     const n = out.length;
@@ -388,14 +403,14 @@ export function buildPair(clip: MotionClip, pid0: number, pid1: number): PairGui
     return out;
   };
   const f1 = limit(th1, true), b1 = limit(th1, false);
-  const th2 = th1.map((_, i) => (f1[i] + b1[i]) / 2);
+  const th2 = ready ? th1 : th1.map((_, i) => (f1[i] + b1[i]) / 2);
 
-  const [lcx, lcz] = limitSpeed(median(cx, 5), median(cz, 5), ts, MAX_ROOT_SPEED);
+  const [lcx, lcz] = slow(mid(cx, 5), mid(cz, 5), ts, MAX_ROOT_SPEED);
   return {
     ts: new Float32Array(ts),
-    cx: smooth(lcx, 7), cz: smooth(lcz, 7),
-    th: smooth(th2, 7),
-    d: smooth(median(d, 5).map((v, i) => clamp(v, floor[i], PAIR_MAX)), 7),
+    cx: even(lcx, 7), cz: even(lcz, 7),
+    th: even(th2, 7),
+    d: even(mid(d, 5).map((v, i) => clamp(v, floor[i], PAIR_MAX)), 7),
   };
 }
 

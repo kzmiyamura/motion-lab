@@ -21,6 +21,7 @@ import warnings
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dance_solid          # noqa: E402
 import dance_track as dt     # noqa: E402
 
 UPARM, FOREARM, SHO_DX, SHO_DY, TORSO_R = .28, .27, .185, .40, .135      # rigDims.ts と同じ
@@ -31,6 +32,7 @@ FOOT_COUNTS = ((1, 3, 6), (2, 5, 7))                                      # 男�
 EARLY = {1: -.35, 5: -.25}                                                # 1 と 5 は早めに踏む（拍）
 LINK = re.compile(r"^([LR])([LR])(?::(\w+))?$")
 TOUCH = re.compile(r"^([mw])([LR])>(\w+)$")
+UNDER = .28                                                               # 足は相手の体の真ん中からこれより近くへ踏み込まない（脚どうしが刺さる）
 NEAR = .40                                                                # 2 人の体の真ん中どうしの最小の距離（胴が重ならない）
 TOUCH_FAR = {"back": .58, "neck": .66, "shoulder": .66, "chest": .66, "waist": .66, "arm": .78}     # 相手の体に手を置いているときの最大の距離
 # 読んだ高さの言葉 → 手首の高さ [m]（2 人の手首が重なって写っているコマで測った真ん中）
@@ -65,7 +67,13 @@ def steps(r, count1, period):
                             fwd = float(np.clip((need - lat * cs) / sn, -.42, .42))
                         elif abs(cs) > .45:
                             lat = float(np.clip(need / cs, *((.07, .30) if f == 0 else (-.30, -.07))))
-                    out.append((t, p, f, bx + lat * cs + fwd * sn, bz - lat * sn + fwd * cs, c))
+                    x, z = bx + lat * cs + fwd * sn, bz - lat * sn + fwd * cs
+                    ox, oz = (float(np.interp(later, g, v[:, 1 - p])) for v in (r["x"], r["z"]))
+                    room = UNDER ** 2 - (x - ox) ** 2                     # 相手の体の下へは踏み込まない。写真で見える横の位置は変えず、前後でよける
+                    if room > 0 and abs(z - oz) < room ** .5:
+                        near = oz + (1 if bz >= oz else -1) * room ** .5
+                        z = float(np.clip(near, bz - .42, bz + .42))
+                    out.append((t, p, f, x, z, c))
     return sorted(out)
 
 
@@ -321,6 +329,7 @@ def arms(r, hands=None):
         for k in (0, 1):
             for q in (0, 1, 2):
                 W[:, p, k, q], E[:, p, k, q] = dt._smooth(W[:, p, k, q], .05), dt._smooth(E[:, p, k, q], .05)
+    W, E = dance_solid.solid(r["x"], r["z"], r["yaw"], HIP_Y, S, W, E, link, dt.FPS)      # 頭や胴に刺さった腕を外へ出す
     return W, E, link, touch, conf
 
 

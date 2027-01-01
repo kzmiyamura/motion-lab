@@ -45,31 +45,46 @@ const FOOT_FAR = 0.44;                  // 体の真ん中から足までの上�
 const SPIN_FROM = 60 * D2R, SPIN_TO = 130 * D2R;   // 踏んだあと体がこれだけ回ったら、足は軸の下へ寄る
 const smoothstep = (u: number) => { const v = Math.min(1, Math.max(0, u)); return v * v * (3 - 2 * v); };
 
-const FEET_SIDE = 0.14, FEET_CROSS = 0.19;         // 両足首の間隔 [m]: 並んでいるとき / 交差しているとき（前後）
+const FEET_SIDE = 0.14, FEET_CROSS = 0.24;         // 両足首の間隔 [m]: 並んでいるとき / 交差しているとき（前後）
 
-/** 両足が同じ所に来るコマは、並んでいれば左右へ、交差していれば前後へ分ける（すねどうしが刺さらない） */
+/** 右足から左足への間を広げる動き（左足をどれだけ動かすか）。並んでいれば左右へ、交差していれば前後へ分ける（すねどうしが刺さらない） */
+function spread(l: { x: number; z: number }, r: { x: number; z: number }, yaw: number): [number, number] {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const dx = (l.x - r.x) * c - (l.z - r.z) * s, dz = (l.x - r.x) * s + (l.z - r.z) * c;      // 体の左が +x、前が +z
+  const wide = Math.max(0, Math.sqrt(Math.max(0, FEET_SIDE ** 2 - dz * dz)) - dx);
+  const k = dx >= 0.02 ? 0 : Math.min(1, (0.02 - dx) / 0.06);                               // 並び → 交差の境目で飛ばない
+  const px = wide * (1 - k), pz = Math.max(0, FEET_CROSS - Math.abs(dz)) * k * (dz < 0 ? -1 : 1);
+  return [px * c + pz * s, -px * s + pz * c];
+}
+
+/** 運んでいる足が、踏んでいる足のすねを通り抜けないようによける。踏んだ足は動かさない（着く場所は clearSteps で離してある） */
 function keepApart(feet: [WorldFoot, WorldFoot], yaw: number) {
-  const [l, r] = feet, c = Math.cos(yaw), s = Math.sin(yaw);
-  const dx = (l.x - r.x) * c - (l.z - r.z) * s, dz = (l.x - r.x) * s + (l.z - r.z) * c;      // 右足から左足へ（体の左が +x、前が +z）
-  let px = 0, pz = 0;
-  const wide = Math.sqrt(Math.max(0, FEET_SIDE ** 2 - dz * dz));
-  if (dx >= 0.02) px = Math.max(0, wide - dx) / 2;
-  else {
-    const k = Math.min(1, (0.02 - dx) / 0.06);                                              // 並び → 交差の境目で飛ばない
-    px = (Math.max(0, wide - dx) / 2) * (1 - k);
-    pz = (Math.max(0, FEET_CROSS - Math.abs(dz)) / 2) * k * (dz < 0 ? -1 : 1);
-  }
-  l.x += px * c + pz * s; l.z += -px * s + pz * c;
-  r.x -= px * c + pz * s; r.z -= -px * s + pz * c;
+  const [l, r] = feet, k = Math.min(1, Math.max(l.lift, r.lift) / 0.02);
+  const [x, z] = spread(l, r, yaw);
+  if (l.lift >= r.lift) { l.x += x * k; l.z += z * k; } else { r.x -= x * k; r.z -= z * k; }
+}
+
+/** 足が着く場所を、そのとき踏んでいる反対の足から離しておく */
+function clearSteps(steps: DanceScore['steps'], yawAt: (who: number, t: number) => number): DanceScore['steps'] {
+  const last = new Map<string, { x: number; z: number }>();
+  return [...steps].sort((a, b) => a[0] - b[0]).map(([t, w, f, x, z, c]) => {
+    const me = { x, z }, other = last.get(`${w}${1 - f}`);
+    if (other) {
+      const [dx, dz] = f === 0 ? spread(me, other, yawAt(w, t)) : spread(other, me, yawAt(w, t)).map((v) => -v);
+      me.x += dx; me.z += dz;
+    }
+    last.set(`${w}${f}`, me);
+    return [t, w, f, me.x, me.z, c];
+  });
 }
 
 type Land = { t: number; x: number; z: number; lift: number; charge: boolean };
 type Pose = { x: number; z: number; yaw: number };
 
 /** 1 本の足の歩の並び。反対の足が着いてから動き出す（On2 は必ずどちらかの足が動いている） */
-function landings(score: DanceScore, who: number, foot: number, beat: number): Land[] {
-  const mine = score.steps.filter((s) => s[1] === who && s[2] === foot);
-  const other = score.steps.filter((s) => s[1] === who && s[2] !== foot).map((s) => s[0]);
+function landings(steps: DanceScore['steps'], who: number, foot: number, beat: number): Land[] {
+  const mine = steps.filter((s) => s[1] === who && s[2] === foot);
+  const other = steps.filter((s) => s[1] === who && s[2] !== foot).map((s) => s[0]);
   return mine.map((s, i) => {
     const prev = i ? mine[i - 1][0] : -Infinity;
     const from = other.filter((t) => t < s[0] - 0.02 && t > prev).pop() ?? s[0] - beat;
@@ -82,13 +97,14 @@ export function scoreClip(score: DanceScore, moves: { start?: number; name?: str
   const period = score.period8 ?? 2.6, beat = period / 8;
   const one = score.count1 === null ? 0 : score.count1 - score.from;
   const bodies = [score.leader, score.follower] as const;
-  const lands = [0, 1].map((w) => [0, 1].map((f) => landings(score, w, f, beat)));
-
   const poseAt = (w: number, t: number): Pose => {
     const b = bodies[w], u = Math.min(n - 1, Math.max(0, t * score.fps)), i = Math.min(n - 2, Math.floor(u)), k = u - i;
     const mix = (a: number[]) => a[i] + (a[i + 1] - a[i]) * k;
     return { x: mix(b.x), z: mix(b.z), yaw: mix(b.yaw) * D2R };
   };
+  const steps = clearSteps(score.steps, (w, t) => poseAt(w, t).yaw);
+  const lands = [0, 1].map((w) => [0, 1].map((f) => landings(steps, w, f, beat)));
+
   /** 踏んでいる足。床の同じ場所に残すが、体が大きく回ったら軸の下へ寄せ、届かない所までは置いていかない */
   const planted = (w: number, f: number, l: Land, t: number): [number, number] => {
     const p = poseAt(w, t), turned = Math.abs(p.yaw - poseAt(w, l.t).yaw);

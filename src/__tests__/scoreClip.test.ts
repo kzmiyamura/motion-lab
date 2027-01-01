@@ -84,18 +84,20 @@ describe('踊りの譜面 → 3D', () => {
     expect((total * 180) / Math.PI).toBeLessThan(380);
   });
 
-  it('止まって踏んでいる足は床を滑らず、関節に NaN が出ない', () => {
-    const was = new Map<string, THREE.Vector3>();
-    const slide: number[] = [];
-    run(make(), (rigs, t) => rigs.forEach((r, d) => [0, 1].forEach((k) => {
-      const p = r.foot[k].getWorldPosition(new THREE.Vector3());
+  it('踏んだ足は、反対の足が着くまで床を滑らない。関節に NaN も出ない', () => {
+    const was = new Map<string, THREE.Vector3>(), slide: number[] = [], score = make();
+    run(score, (rigs, t) => rigs.forEach((r, d) => [0, 1].forEach((k) => {
+      const p = r.foot[k].getWorldPosition(new THREE.Vector3()), q = was.get(`${d}${k}`);
       expect(Number.isFinite(p.x + p.y + p.z + r.hips.position.y)).toBe(true);
-      const q = was.get(`${d}${k}`);
-      if (q && t > 0.5 && p.y < 0.118 && q.y < 0.118) slide.push(Math.hypot(p.x - q.x, p.z - q.z) * 30);
       was.set(`${d}${k}`, p);
+      const at = (mine: boolean) => score.steps.filter((s) => s[1] === d && (s[2] === k) === mine).map((s) => s[0]);
+      const land = at(true).filter((x) => x <= t - 1 / 30).pop();
+      const lift = at(false).find((x) => x > (land ?? 9) + 0.02) ?? 9;
+      if (q && land !== undefined && t > 0.5 && t <= lift) slide.push(Math.hypot(p.x - q.x, p.z - q.z) * 30);
     })));
     slide.sort((a, b) => a - b);
-    expect(slide[Math.floor(slide.length * 0.9)]).toBeLessThan(0.25);
+    expect(slide.length).toBeGreaterThan(200);
+    expect(slide[Math.floor(slide.length * 0.99)]).toBeLessThan(0.05);
   });
 
   it('カウントが分からない動画でも再生できる（拍の数字に頼らない）', () => {

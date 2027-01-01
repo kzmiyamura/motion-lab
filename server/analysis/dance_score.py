@@ -156,6 +156,23 @@ def hand_plan(r, hands):
     return link, hgt, touch
 
 
+def front_at_passes(r):
+    """左右が入れ替わる所だけ、「どちらが手前か」を通過の測定（motion_facts.passes）に合わせる。
+    重なった瞬間は骨格が 1 人分しか取れず、手前の女性の骨格を男性のものと取り違えると、隠れ方の手がかりが逆になる"""
+    import motion_facts as mf
+    f, near = r["front"].copy(), np.abs(r["x"][:, 1] - r["x"][:, 0]) < .35
+    for q in mf.passes(r):
+        a = b = int(np.argmin(np.abs(r["t"] - q["t"])))
+        while a > 0 and near[a - 1]:
+            a -= 1
+        while b < len(f) - 1 and near[b + 1]:
+            b += 1
+        m = np.zeros(len(f), bool)
+        m[a:b + 1] = np.abs(r["t"][a:b + 1] - q["t"]) < .5
+        f[m & (f == (-1 if q["near"] else 1))] = 1 if q["near"] else -1
+    return f
+
+
 def depth(r, S, target, seen, link, touch):
     """2 人の奥行きの差を、つないだ手が届き・体が重ならない所へ直す（r["z"] と S を書き換える）。
     足が隠れている間の奥行きは当てにならない（女性の後ろに隠れた男性が 2m 後ろになり、手が届かなかった）。
@@ -282,6 +299,7 @@ def arms(r, hands=None):
         target[i, 0, a], target[i, 1, b] = q, q
         found[i, 0, a], found[i, 1, b] = ~none, ~none
         seenW[i, 0, a], seenW[i, 1, b] = True, True
+    r["front"] = front_at_passes(r)
     depth(r, S, target, found, link, touch)
     # 奥行きの候補: 肘が前 / 後ろ × 手首が前 / 後ろ（カメラから見て）
     SG = np.array(list(itertools.product((1, -1), (1, -1))), float)

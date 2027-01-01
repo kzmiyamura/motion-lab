@@ -108,6 +108,12 @@ class Report(unittest.TestCase):
         self.assertIn("- 音なし", text)
         self.assertNotIn("古い", text)
 
+    def test_overview_of_split_video(self):
+        # 分けて読んだ長い動画は、題と要約を行から数えて作る
+        rows = [{"start": k, "name": "x", "move": mv} for k, mv in enumerate(["cbl", "cbl", "right_turn", "other"])]
+        text = mf.report_text({"parts": 3, "title": "一部だけの題", "routine": {"moves": rows, "grid": {}}}, "# 最初の受け持ちの題\n\nリーダーは画面左。\n\n一部だけの要約\n")
+        self.assertTrue(text.startswith("# ペアワーク（8 カウント × 4）\n\n多い技: CBL 2 回、女性のライトターン 1 回。\n\nリーダーは画面左。"))
+
 
 if __name__ == "__main__":
     unittest.main()

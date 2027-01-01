@@ -1,10 +1,14 @@
 import { spawn } from 'node:child_process';
-import { buildClaudeArgs, claudeEnv, modelForStep, removeWorkdir } from './claudeRunner.js';
+import { buildClaudeArgs, claudeEnv, ClaudeRateLimitError, modelForStep, removeWorkdir } from './claudeRunner.js';
 import { recordClaudeUsageFromStdout } from './claudeUsage.js';
 import path from 'node:path';
 
 /** 写真を読んで答えを書くだけの Claude（手の読み取り・仕上げ）の共通部分 */
 const CLAUDE_BIN = process.env.CLAUDE_BIN ?? 'claude';
+const LIMIT = /rate limit|usage limit|hit your limit|limit reached|overloaded/i;
+
+/** 利用枠を使い切って答えが返らなかったか（答えの JSON があれば、途中で何か出ていても使う） */
+export const isLimited = (answer: string, stderr: string) => !answer.includes('{') && LIMIT.test(`${answer}\n${stderr}`);
 
 /** workDir（見せる写真だけを置いた場所。終わったら消す）で 1 回読ませ、答えの文字列を返す。outDir = ジョブの out（使用量を書く） */
 export function askClaude(kind: 'hands' | 'final', workDir: string, prompt: string, maxTurns: number, outDir: string, signal: AbortSignal): Promise<string> {
@@ -25,27 +29,9 @@ export function askClaude(kind: 'hands' | 'final', workDir: string, prompt: stri
       recordClaudeUsageFromStdout(outDir, path.basename(path.dirname(path.resolve(outDir))), kind, stdout, model);
       let answer = '';
       try { answer = (JSON.parse(stdout) as { result?: string }).result ?? ''; } catch { /* 途中で切れた */ }
+      if (isLimited(answer, stderr)) return reject(new ClaudeRateLimitError(`レート制限を検知しました (${kind})。${(answer || stderr).slice(-300)}`));
       if (code !== 0 && !answer) return reject(new Error(`読み取りに失敗 (${kind}, ${code}): ${stderr.slice(-300)}`));
       resolve(answer);
     });
   });
-}
-
-/** size 個くらいずつに、なるべく同じ長さで分ける（size の 1.25 倍までは分けない） */
-export function splitEven<T>(list: T[], size: number): T[][] {
-  const n = list.length <= size * 1.25 ? 1 : Math.ceil(list.length / size);
-  return Array.from({ length: n }, (_, k) => list.slice(Math.round((k * list.length) / n), Math.round(((k + 1) * list.length) / n)));
-}
-
-/** 長い動画は分けて同時に読ませる。limit 本まで同時に動かし、失敗した分は Error のまま返す */
-export async function inParallel<T>(jobs: (() => Promise<T>)[], limit: number): Promise<(T | Error)[]> {
-  const out: (T | Error)[] = new Array(jobs.length);
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(limit, jobs.length) }, async () => {
-    while (next < jobs.length) {
-      const i = next++;
-      try { out[i] = await jobs[i](); } catch (e) { out[i] = e instanceof Error ? e : new Error(String(e)); }
-    }
-  }));
-  return out;
 }

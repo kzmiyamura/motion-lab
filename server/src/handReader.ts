@@ -1,8 +1,9 @@
 import { copyFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { askClaude, inParallel, splitEven } from './claudeAsk.js';
-import { makeWorkdir } from './claudeRunner.js';
+import { askClaude } from './claudeAsk.js';
+import { ClaudeRateLimitError, makeWorkdir } from './claudeRunner.js';
+import { inParallel, splitEven } from './split.js';
 
 /**
  * 手のつなぎの読み取り。make_hand_sheets.py が作る手元の大きな写真（半拍ごと）を Claude に見せ、
@@ -59,7 +60,8 @@ export async function readHands(sheetDir: string, signal: AbortSignal): Promise<
     return askClaude('hands', workDir, `${base}\n## 画像の一覧（${show.length} 枚）\n\n${list}\n${note}`, show.length + 20, outDir, signal);
   }), PARALLEL);
   const bad = got.filter((g): g is Error => g instanceof Error);
-  if (bad.length === got.length) throw bad[0];
+  const limited = bad.find(e => e instanceof ClaudeRateLimitError);
+  if (limited || bad.length === got.length) throw limited ?? bad[0];
   for (const e of bad) console.warn(`[handReader] 一部を読めなかった: ${e.message.slice(-300)}`);
   return { hands: joinHands(got.map(g => (g instanceof Error ? [] : parseHands(g))), parts.map(p => p[0].cells[0].t)), raw: got.map(String).join('\n') };
 }

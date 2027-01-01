@@ -1,7 +1,8 @@
 /** 手のつなぎの読み取り（handReader.ts）の答えの読み方。claude は実行しない */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inParallel, splitEven } from './claudeAsk.js';
+import { isLimited } from './claudeAsk.js';
+import { inParallel, splitEven } from './split.js';
 import { joinHands, parseHands, type HandCell } from './handReader.js';
 
 test('parseHands: 前後の文を捨て、時刻の順に並べる', () => {
@@ -43,4 +44,11 @@ test('inParallel: 同時に動かす本数を守り、並びを保ち、失敗�
   const out = await inParallel([0, 1, 2, 3, 4].map(job), 2);
   assert.equal(most, 2);
   assert.deepEqual(out.map(v => (v instanceof Error ? 'NG' : v)), [0, 1, 'NG', 3, 4]);
+});
+
+test('isLimited: 利用枠切れは、答えが無いときだけ', () => {
+  assert.ok(isLimited('Claude usage limit reached. Your limit will reset at 3pm', ''));
+  assert.ok(isLimited('', 'API Error: overloaded'));
+  assert.ok(!isLimited('{"hands":[]}', 'overloaded, retrying'));
+  assert.ok(!isLimited('分からない', ''));
 });

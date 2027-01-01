@@ -17,6 +17,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { recordClaudeUsageFromStdout } from './claudeUsage.js';
 import { writeDigest } from './digest.js';
+import { keepSheets, mainParts, partDir, partRecord, partSection, writeMerged, type MainPart } from './mainParts.js';
+import { inParallel } from './split.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -165,7 +167,7 @@ export function stageFlatDir(srcDir: string, label: string, root?: string): stri
 }
 
 /** 本解析で Claude に見せる out/ の中身。動画・コマ画像・原盤（tracks・細かい骨格）・別の段が読む写真（hands）は見せない */
-const OUT_SKIP_DIRS = new Set(['report_frames', 'move_frames', 'anchor', 'turn_judge', 'hands', 'check']);
+const OUT_SKIP_DIRS = new Set(['report_frames', 'move_frames', 'anchor', 'turn_judge', 'hands', 'check', 'parts']);
 
 export function stageJobDir(jobDir: string, root?: string): string {
   const dst = makeWorkdir(path.basename(jobDir), root);
@@ -375,6 +377,8 @@ export interface ClaudeRunResult {
   reportMd: string;
   /** out/result.json の生文字列（生成されなかった場合 null） */
   resultJson: string | null;
+  /** 長い動画を分けて読んだときの数。report.md は最初の受け持ちの分しか無いので、行から作り直すこと */
+  parts?: number;
 }
 
 function tailOf(stdout: string, stderr: string): string {
@@ -587,7 +591,26 @@ function logImageReads(jobId: string, stdout: string, workDir: string, imageCoun
   } catch { /* noop */ }
 }
 
-export function runClaude(jobDir: string, specMarkdown: string, signal: AbortSignal, opts: RunClaudeOptions = {}): Promise<ClaudeRunResult> {
+/** 本文の読み取り。長い動画は続き写真のまとまりごとに分け、2 本ずつ同時に読ませてつなぐ（失敗した分は 1 回だけ読み直す） */
+export async function runClaude(jobDir: string, specMarkdown: string, signal: AbortSignal, opts: RunClaudeOptions = {}): Promise<ClaudeRunResult> {
+  const parts = mainParts(path.join(jobDir, 'out', 'flow', 'index.json'));
+  if (!parts.length) return runMain(jobDir, specMarkdown, signal, opts);
+  const seen = parts.map(() => [0, 0]);
+  const one = (p: MainPart) => () => runMain(jobDir, specMarkdown, signal, { ...opts, onImageProgress: (read, total) => {
+    seen[p.k - 1] = [read, total];
+    opts.onImageProgress?.(seen.reduce((s, x) => s + x[0], 0), seen.reduce((s, x) => s + x[1], 0));
+  } }, p);
+  const got = await inParallel(parts.map(one), 2);
+  for (const [i, g] of got.entries()) {
+    if (!(g instanceof Error)) continue;
+    if (signal.aborted || g instanceof ClaudeRateLimitError || g instanceof ClaudeAuthError) throw g;
+    console.warn(`[claudeRunner] job=${path.basename(jobDir).slice(0, 8)} part ${i + 1}/${parts.length} を読み直す: ${g.message.slice(0, 200)}`);
+    await one(parts[i])();
+  }
+  return { ...writeMerged(jobDir, parts), parts: parts.length };
+}
+
+function runMain(jobDir: string, specMarkdown: string, signal: AbortSignal, opts: RunClaudeOptions, part?: MainPart): Promise<ClaudeRunResult> {
   const promptPath = opts.promptFile ? path.resolve(__dirname, '../prompts', path.basename(opts.promptFile)) : PROMPT_PATH;
   if (opts.copySalsaKnowledge ?? true) copyKnowledge(jobDir);
 
@@ -598,14 +621,16 @@ export function runClaude(jobDir: string, specMarkdown: string, signal: AbortSig
   const model = modelForStep('main');
   const readAll = needsReadAllImages(model);
   const imageCount = listJudgeImages(path.join(workDir, 'out', 'keyframes')).length;
-  const flowSheets = listFlowSheets(workDir);
+  if (part) keepSheets(workDir, part, listFlowSheets(workDir));
+  const flowSheets = listFlowSheets(workDir), guide = readFileSync(path.resolve(__dirname, '../prompts/flow-reading.md'), 'utf-8');
+  const motion = part ? partRecord(motionRecord(workDir), part) : motionRecord(workDir);
   const promptText = buildRunnerPrompt(readFileSync(promptPath, 'utf-8'), specMarkdown, {
     pythonBin: PYTHON_BIN,
     hasDigest: existsSync(path.join(workDir, 'out', 'digest.json')),
     files: listWorkdirFiles(workDir),
     readAllImages: readAll,
     imageCount,
-    flow: flowSheets.length ? flowSection(flowSheets, readFileSync(path.resolve(__dirname, '../prompts/flow-reading.md'), 'utf-8'), flowSegments(workDir), motionRecord(workDir)) : undefined,
+    flow: flowSheets.length ? [flowSection(flowSheets, guide, part ? [] : flowSegments(workDir), motion), ...(part ? [partSection(part)] : [])].join('\n\n') : undefined,
   });
 
   return new Promise((resolve, reject) => {
@@ -647,7 +672,8 @@ export function runClaude(jobDir: string, specMarkdown: string, signal: AbortSig
 
     proc.on('exit', code => {
       clearInterval(imgTimer);
-      collectOutputs(workDir, jobDir);
+      const home = part ? partDir(jobDir, part) : jobDir;
+      collectOutputs(workDir, home);
       removeWorkdir(workDir);
       // リトライでも 1 回ずつ記録する（失敗終了でもエンベロープが読めれば残す）
       recordClaudeUsageFromStdout(path.join(jobDir, 'out'), path.basename(jobDir), 'main', stdout, model);
@@ -669,12 +695,16 @@ export function runClaude(jobDir: string, specMarkdown: string, signal: AbortSig
         reject(new Error(`claude exited with code ${code}。\n${tail}`));
         return;
       }
-      const reportPath = path.join(jobDir, 'out', 'report.md');
+      const reportPath = path.join(home, 'out', 'report.md');
       if (!existsSync(reportPath)) {
         reject(new Error(`claude は正常終了しましたが out/report.md が生成されていません。\n${tail}`));
         return;
       }
-      const resultPath = path.join(jobDir, 'out', 'result.json');
+      const resultPath = path.join(home, 'out', 'result.json');
+      if (part && !existsSync(resultPath)) {
+        reject(new Error(`out/result.json が生成されていません（${part.k}/${part.n}）。\n${tail}`));
+        return;
+      }
       resolve({
         reportMd: readFileSync(reportPath, 'utf-8'),
         resultJson: existsSync(resultPath) ? readFileSync(resultPath, 'utf-8') : null,

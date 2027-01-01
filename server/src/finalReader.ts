@@ -1,8 +1,9 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { askClaude, inParallel, splitEven } from './claudeAsk.js';
-import { makeWorkdir } from './claudeRunner.js';
+import { askClaude } from './claudeAsk.js';
+import { ClaudeRateLimitError, makeWorkdir } from './claudeRunner.js';
+import { inParallel, splitEven } from './split.js';
 
 /**
  * 仕上げの読み: 測った動き（全コマの骨格）・手の読み取り（拡大写真）・本文（続き写真）を 8 カウントごとに 1 枚の表に並べ
@@ -120,6 +121,8 @@ export async function finalReading(measurementsPath: string, runPython: RunPytho
     const parts = tableParts(readFileSync(table, 'utf-8'));
     const answers = await inParallel(parts.map(md => () => ask(outDir, md, signal)), PARALLEL);
     writeFileSync(path.join(dir, 'answer.txt'), answers.map(String).join('\n\n'), 'utf-8');
+    const limited = answers.find(a => a instanceof ClaudeRateLimitError);
+    if (limited) throw limited;
     const finals = answers.flatMap(a => (a instanceof Error ? [] : parseFinal(a) ?? []));
     if (!finals.length) throw answers.find((a): a is Error => a instanceof Error) ?? new Error('答えが読めない');
     // 分けて読んだときの題と要約は一部しか見ていないので、本文のものを残す
@@ -128,7 +131,7 @@ export async function finalReading(measurementsPath: string, runPython: RunPytho
     console.log(`[finalReader] rows=${final.rows.length}/${index.rows.length} 食い違い=${index.rows.reduce((n, r) => n + r.doubts.length, 0)} 直した行=${final.rows.filter(r => r.changed).length}`);
     return true;
   } catch (e) {
-    if (signal.aborted) throw e;
+    if (signal.aborted || e instanceof ClaudeRateLimitError) throw e;
     console.warn(`[finalReader] skipped: ${e instanceof Error ? e.message.slice(-300) : e}`);
     return false;
   }
@@ -138,6 +141,7 @@ export async function finalReading(measurementsPath: string, runPython: RunPytho
 export async function writeFinalReport(measurementsPath: string, runPython: RunPython, signal: AbortSignal): Promise<string | null> {
   const outDir = path.dirname(measurementsPath), report = path.join(outDir, 'report.md');
   try {
+    mkdirSync(path.join(outDir, 'check'), { recursive: true });
     copyFileSync(report, path.join(outDir, 'check', 'report.main.md'));
     await runPython([FACTS, 'report', measurementsPath, path.join(outDir, 'result.json'), report], signal);
     return readFileSync(report, 'utf-8');

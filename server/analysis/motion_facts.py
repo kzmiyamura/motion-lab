@@ -352,6 +352,18 @@ def section(md, title):
     return ["", *"\n".join(lines[a:b]).strip().split("\n")]
 
 
+def overview(rows):
+    """長い動画（分けて読んだもの）の題と要約。読んだ人はどれも一部しか見ていないので、行から数えて作る"""
+    kinds = {"cbl": "CBL", "cbl_inside_turn": "CBL＋インサイドターン", "cbl_outside_turn": "CBL＋アウトサイドターン", "reverse_cbl": "逆CBL", "right_turn": "女性のライトターン",
+             "left_turn": "女性のレフトターン", "leader_turn": "男性のターン", "copa": "コパ", "wrap": "ラップ", "hammerlock": "ハンマーロック", "shadow": "シャドー", "dip": "ディップ", "shine": "シャイン"}
+    n = {}
+    for m in rows:
+        if m.get("move") in kinds:
+            n[kinds[m["move"]]] = n.get(kinds[m["move"]], 0) + 1
+    top = sorted(n.items(), key=lambda x: -x[1])[:5]
+    return f"ペアワーク（8 カウント × {len(rows)}）", ("多い技: " + "、".join(f"{k} {v} 回" for k, v in top)) if top else ""
+
+
 def report_text(result, old):
     """仕上げた行（normalize_routine の後）から report.md を組み立てる。画面のシートと同じ行・同じ文なので食い違わない。
     リーダーの見分け方・根拠・動画のメモは、本文のレポート（old）のものを残す"""
@@ -361,6 +373,8 @@ def report_text(result, old):
     title = result.get("title") or next((x[2:] for x in head if x.startswith("# ")), "解析レポート")
     lead = next((x for x in head if x.startswith("リーダー")), "")
     said = result.get("summaryText") or next((x for x in head if x and not x.startswith("#") and x != lead), "")
+    if result.get("parts"):
+        title, said = overview(rows)
     said = said + "。" if said and not said.endswith(("。", "！", "？")) else said
     name = lambda m: ("オープンブレイクからの" if m.get("entryMove") == "open_break" else "") + str(m.get("name") or "")      # noqa: E731
     counts = lambda m: f"【{'5-8・1-4' if m.get('startCount', 5) == 5 else str(m['startCount']) + '-4'}】" if counted else ""         # noqa: E731

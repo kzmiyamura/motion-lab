@@ -1,6 +1,7 @@
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ClaudeRateLimitError } from './claudeRunner.js';
 import { readHands } from './handReader.js';
 
 /**
@@ -14,7 +15,7 @@ const STAGE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../ana
 type RunPython = (args: string[], signal: AbortSignal) => Promise<void>;
 const why = (e: unknown) => (e instanceof Error ? e.message.slice(-300) : String(e));
 
-/** 1 と 2。本体の読み取りの前に呼び、返ってきた Promise を後で待つ。失敗しても reject しない */
+/** 1 と 2。本体の読み取りの前に呼び、返ってきた Promise を後で待つ。失敗しても止めない（利用枠切れだけは投げて、ジョブごと後でやり直す） */
 export async function startHandReading(videoPath: string, measurementsPath: string, runPython: RunPython, signal: AbortSignal): Promise<boolean> {
   const dir = path.join(path.dirname(measurementsPath), 'hands');
   try {
@@ -26,6 +27,7 @@ export async function startHandReading(videoPath: string, measurementsPath: stri
     writeFileSync(path.join(dir, 'hands.json'), JSON.stringify({ hands: r.hands }), 'utf-8');
     return true;
   } catch (e) {
+    if (e instanceof ClaudeRateLimitError) throw e;
     console.warn(`[danceScore] hands skipped: ${why(e)}`);
     return false;
   }

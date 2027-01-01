@@ -335,6 +335,7 @@ export async function runJob(job: AnalysisJobRow): Promise<void> {
       // 3D の譜面に使う手のつなぎは、本体の読み取りと同時に読ませる（待ち時間を増やさない）
       const dance = preset.stages.flowSheets && FLOW_SHEETS;
       const hands = dance ? startHandReading(ctx.videoPath, ctx.measurementsPath, runPython, signal) : null;
+      hands?.catch(() => { /* 本文を待っている間に失敗しても、サーバーを落とさない（下の await で受け取る） */ });
       const r = await runClaude(jobDir, job.spec_snapshot, signal, {
         onImageProgress: (read, total) => setJobProgress(job.id, 'claude', claudeFraction(read, total)),
         promptFile: preset.promptFile, copySalsaKnowledge: preset.copySalsaKnowledge,
@@ -355,7 +356,7 @@ export async function runJob(job: AnalysisJobRow): Promise<void> {
       if (r.resultJson) {
         setJobProgress(job.id, 'moveFrames');
         if (preset.stages.normalizeRoutine) normalized = await normalizeRoutine(job.id, ctx, signal, preset.defaultOnBeat);
-        if (finished) bodyMd = await writeFinalReport(ctx.measurementsPath, runPython, signal) ?? bodyMd;
+        if (finished || r.parts) bodyMd = await writeFinalReport(ctx.measurementsPath, runPython, signal) ?? bodyMd;
         if (preset.stages.moveFrames) await makeMoveFrames(job.id, ctx, signal);
       }
       if (dance) await writeDanceScore(ctx.measurementsPath, runPython, signal);

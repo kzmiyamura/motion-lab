@@ -1880,7 +1880,8 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
     timing, timing_src = resolve_timing(routine, result, default_timing)
     segs = (summary or {}).get("danceSegments")   # 踊りの区間（scene.py）。一時停止・動画が頭に戻った後に始まる行は捨てる
     if isinstance(segs, list) and segs:
-        moves = [m for m in moves if any(a - DEFAULT_UNIT8 / 2 <= m["start"] < b for a, b in segs)] or moves
+        tail = DEFAULT_UNIT8 / 4 if checked else 0   # 行は 5 から始まる。動画が最後の行の「1」の前で終わっても、5-6-7 は踊っている（motion_facts.bars と同じ、2 拍あれば行）
+        moves = [m for m in moves if any(a - DEFAULT_UNIT8 / 2 <= m["start"] < b + tail for a, b in segs)] or moves
         if _num(duration):
             duration = min(duration, max(b for _, b in segs))
 

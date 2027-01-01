@@ -33,7 +33,17 @@ class PassFront(unittest.TestCase):
                 self.assertTrue((f[np.abs(T - 1) < .15] == sign).all(), (dz, side))
 
     def test_clear_depth_beats_the_report(self):
-        f = ds.front_at_passes(self.track(.3), [(0, 2, "right")])
+        r = self.track(.3)
+        r["front"][:] = 0
+        np.testing.assert_array_equal(ds.front_at_passes(r, [(0, 2, "right")]), r["front"])
+        r["front"][np.abs(T - 1) < .25] = 1
+        np.testing.assert_array_equal(ds.front_at_passes(r, [(0, 2, "right")]), r["front"])
+
+    def test_report_and_hiding_together_beat_the_depth(self):
+        """男性の足が隠れて奥行きが逆に出た通過: 写真も隠れ方も「女性が手前」なら 2 対 1 でそちら"""
+        r = self.track(-.3)
+        r["front"] = -r["front"]
+        f = ds.front_at_passes(r, [(0, 2, "left")])
         self.assertTrue((f[np.abs(T - 1) < .15] == 1).all())
 
     def test_rows_that_disagree_at_the_border_are_not_used(self):

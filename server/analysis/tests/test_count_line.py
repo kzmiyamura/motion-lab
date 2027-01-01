@@ -50,6 +50,14 @@ class CountLine(unittest.TestCase):
         self.assertEqual([m["claudeStart"] for m in got], starts)
         self.assertEqual([round(m["start"], 1) for m in got], starts)
 
+    def test_last_row_that_ends_before_its_one_is_kept(self):
+        """最後の行が 5-6-7 で終わる動画（「1」は動画の外）。踊りの後に始まる行は捨てる"""
+        est = {"status": "ok", "count1Sec": .4, "period8Sec": 2.8}
+        mv = lambda ts: {"routine": {"timing": "on2", "checked": True, "moves": [{"start": t, "counts": 8, "name": f"技{i}", "move": "other"} for i, t in enumerate(ts)]}}   # noqa: E731
+        for ts, n in (([.4, 3.2, 6.0, 8.8], 4), ([.4, 3.2, 6.0, 8.8, 11.6], 4)):
+            got = nr.normalize(mv(ts), {"countEstimate": est, "danceSegments": [[.3, 8.6]]}, 20.0)["routine"]["moves"]
+            self.assertEqual(len(got), n)
+
     def test_estimate_finds_four_added_beats_only(self):
         """手がかりを作り物にして、4 拍の足しは見つけ、2 拍のずれは認めない"""
         def like(shift):

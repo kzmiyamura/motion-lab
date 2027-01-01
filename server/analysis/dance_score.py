@@ -167,6 +167,7 @@ def front_at_passes(r, sides=()):
     """左右が入れ替わる所だけ、「どちらが手前か」を通過の測定（motion_facts.passes）に合わせる。
     重なった瞬間は骨格が 1 人分しか取れず、手前の女性の骨格を男性のものと取り違えると、隠れ方の手がかりが逆になる。
     足の高さの差も小さくて際どいときは、写真と突き合わせ済みのレポートの「男性のどちら側を通ったか」に合わせる。
+    際どくなくても、そのレポートと隠れ方がそろって測定と逆なら 2 対 1 でそちら（後ろの人の足が隠れ、題字もかかると、足の測定が逆になる）。
     sides = [(から, まで, "left" / "right")]（レポートの行）"""
     import motion_facts as mf
     f, near = r["front"].copy(), np.abs(r["x"][:, 1] - r["x"][:, 0]) < .35
@@ -178,9 +179,11 @@ def front_at_passes(r, sides=()):
             b += 1
         m = np.zeros(len(f), bool)
         m[a:b + 1] = np.abs(r["t"][a:b + 1] - q["t"]) < .5
-        told = {s for t0, t1, s in sides if t0 - EDGE <= q["t"] < t1 + EDGE} if abs(q["dz"]) < UNSURE else set()
-        if len(told) == 1:
-            f[m] = 1 if (told.pop() == "left") == (q["from"] == "left") else -1
+        told = {s for t0, t1, s in sides if t0 - EDGE <= q["t"] < t1 + EDGE}
+        says = (1 if (told.pop() == "left") == (q["from"] == "left") else -1) if len(told) == 1 else 0
+        seen = f[np.abs(r["t"] - q["t"]) <= .25]
+        if says and (abs(q["dz"]) < UNSURE or (np.mean(seen == says) >= .5 and not np.any(seen == -says))):
+            f[m] = says
         else:
             f[m & (f == (-1 if q["near"] else 1))] = 1 if q["near"] else -1
     return f

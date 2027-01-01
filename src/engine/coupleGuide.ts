@@ -61,7 +61,7 @@ function filters(clip: MotionClip) {
   return {
     even: (src: number[], win: number) => (ready ? new Float32Array(src) : smooth(src, win)),
     mid: (src: number[], win: number) => (ready ? src : median(src, win)),
-    slow: (x: number[], z: number[], ts: number[], max: number): [number[], number[]] => (ready ? [x, z] : limitSpeed(x, z, ts, max)),
+    slow: (x: number[], z: number[], ts: number[], max: number): readonly [number[], number[]] => (ready ? [x, z] : limitSpeed(x, z, ts, max)),
   };
 }
 

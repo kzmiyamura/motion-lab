@@ -167,6 +167,14 @@ export function leaderTurnLabel(lt: RoutineMove['leaderTurn']): string | null {
   return `男も: ${d}${n}`;
 }
 
+/** 行の「回転」の 1 行。2 人同時でも回数か向きが違えば「2人とも」とは書かず、女と男を分ける */
+export function rowTurnLabel(m: Pick<RoutineMove, 'turn' | 'leaderTurn' | 'move'>): string | null {
+  const t = m.turn as TurnLike | null | undefined, l = m.leaderTurn;
+  if (t?.by !== 'both' || !l || typeof l !== 'object' || (l.direction === t.direction && l.rotations === t.rotations)) return turnLabel(t, m.move);
+  const man = turnLabel({ by: 'leader', direction: l.direction, rotations: l.rotations } as TurnLike);
+  return `${turnLabel({ ...t, by: 'follower' }, m.move)}／${man}`;
+}
+
 const SIDE_WORD = { left: '左', right: '右' } as const;
 
 /** 通る側（男の体から見て）と、画面の上での動き（「画面右→左」） */
@@ -445,7 +453,7 @@ export function parseChoreoSheet(resultJson: string | null): ChoreoSheetData | n
       // 「2で…」の数字も当て推量になる。流れで読んだ行に技の型どおりの手順を並べると、文と食い違う
       steps: provisional || (story.length && (m as { stepsSource?: unknown }).stepsSource === 'template') ? [] : parseSteps(m.steps),
       hold: plain?.hands ?? holdLabel(hands.start, hands.end),
-      turn: isPassHalfTurn(m) ? null : turnLabel(m.turn, m.move),
+      turn: isPassHalfTurn(m) ? null : rowTurnLabel(m),
       leaderTurn: story.length ? null : leaderTurnLabel(m.leaderTurn),   // 流れで読んだ行は「男性」の文に書いてある
       pass: passLabel(m.passSide, sidesEff),
       uncertain: !plain && !story.length && unsure,   // ふつうの言葉の行は文の中の「たぶん」で伝える

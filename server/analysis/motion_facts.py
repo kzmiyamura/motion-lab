@@ -354,10 +354,20 @@ def clock(t):
 
 
 def turn_words(mv):
+    """表の「回転」の欄。2 人同時でも回数が違えば分けて書く。欄は 1 人 1 つなので、男性が続けて逆へも回る行は、技名からもう 1 つを足す"""
     t, lead = mv.get("turn") or {}, mv.get("leaderTurn") or {}
-    told = [({"follower": "女", "leader": "男", "both": "2人"}.get(t.get("by"), "女"), t)] if t.get("direction") in SIDE else []
-    told += [("男", lead)] if lead.get("direction") in SIDE and t.get("by") not in ("leader", "both") else []
-    return "／".join(f"{w} {SIDE[q['direction']]}回り{rotations(q.get('rotations') or 1)}" for w, q in told) or "—"
+    t, lead = t if t.get("direction") in SIDE else {}, lead if lead.get("direction") in SIDE else {}
+    many = lambda q: rotations(q.get("rotations") or 1)                     # noqa: E731
+    apart = t.get("by") == "both" and lead and (lead["direction"], many(lead)) != (t["direction"], many(t))
+    told = [({"leader": "男", "both": "2人"}.get(t.get("by"), "女") if not apart else "女", t)] if t else []
+    told += [("男", lead)] if lead and (apart or t.get("by") not in ("leader", "both")) else []
+    out = [[w, f"{SIDE[q['direction']]}回り{many(q)}"] for w, q in told]
+    named = re.findall(r"男性の(ライト|レフト)ターン", mv.get("name") or "")
+    if len(named) == 2 and named[0] != named[1] and out and out[-1][0] == "男":
+        mine, other = out[-1][1], "右回り1" if lead.get("direction", t.get("direction")) == "left" else "左回り1"
+        first = mine.startswith("右") == (named[0] == "ライト")
+        out[-1][1] = f"{mine}→{other}" if first else f"{other}→{mine}"
+    return "／".join(f"{w} {x}" for w, x in out) or "—"
 
 
 def section(md, title):

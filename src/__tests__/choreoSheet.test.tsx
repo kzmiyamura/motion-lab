@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import {
   countAt, fmtRotations, holdLabel, moveFramesPending, parseChoreoSheet, parseMoveFrames, passLabel,
-  dancerTurnName, diagramFor, leaderTurnLabel, reportSummary, startPosLabel, turnKind, turnLabel, TURN_LEGEND,
+  dancerTurnName, diagramFor, leaderTurnLabel, reportSummary, rowTurnLabel, startPosLabel, turnKind, turnLabel, TURN_LEGEND,
 } from '../engine/choreoSheet';
 
 vi.mock('../engine/homeServer', async (importOriginal) => {
@@ -201,6 +201,10 @@ describe('choreoSheet（純関数）', () => {
     expect(leaderTurnLabel({ direction: 'left', rotations: 1 })).toBe('男も: レフトターン1回転');
     expect(leaderTurnLabel({ direction: null, rotations: null })).toBe('男も: ターン');
     expect(leaderTurnLabel(null)).toBeNull();
+    const both = { by: 'both' as const, direction: 'left' as const, rotations: 3 };
+    expect(rowTurnLabel({ move: 'left_turn', turn: both, leaderTurn: { direction: 'left', rotations: 1.5 } }))
+      .toBe('女: レフトターン3回転（反時計回り）／男: レフトターン1½回転（反時計回り）');
+    expect(rowTurnLabel({ move: 'left_turn', turn: both, leaderTurn: { direction: 'left', rotations: 3 } })).toBe('2人とも: レフトターン3回転（反時計回り）');
     const s = parseChoreoSheet(JSON.stringify({
       routine: { timing: 'on2', moves: [
         { start: 0, move: 'left_turn', turn: { by: 'follower', direction: 'left', rotations: 1.5 }, leaderTurn: { direction: 'right', rotations: 1 } },

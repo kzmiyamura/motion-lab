@@ -23,16 +23,17 @@ function Spiral({ info, testId }: { info: SpiralInfo; testId: string }) {
  * 半透明（人物が透けて見える）。タップは素通し（pointer-events: none）。めくりと技クリップで共通。
  */
 export function MoveCaption({ caption, testId = 'flip-caption' }: { caption: Caption; testId?: string }) {
-  const { headline, action, count, label, faint, spiral } = caption;
+  const { headline, action, count, label, faint, spiral, spiralOther } = caption;
   if (!headline && !action && !count && !label && !spiral) return null;
   return (
     <div className={styles.root} aria-live="off">
       <div className={styles.top}>
         {headline && <div className={styles.headline} data-testid={`${testId}-headline`}>{headline}</div>}
         {action && <div className={styles.action} data-testid={`${testId}-action`}>{action}</div>}
-        {spiral && <div className={styles.spiralLabel} data-testid={`${testId}-spiral-label`}>{spiral.label}</div>}
+        {spiral && <div className={styles.spiralLabel} data-testid={`${testId}-spiral-label`}>{[spiral, spiralOther].filter(Boolean).map(s => s!.label).join('・')}</div>}
       </div>
       {spiral && <Spiral info={spiral} testId={testId} />}
+      {spiralOther && <Spiral info={spiralOther} testId={`${testId}-other`} />}
       {(count || label) && (
         <div className={styles.band} data-testid={testId}>
           {count && <span className={`${styles.count} ${faint ? styles.faint : ''}`}>{countText(count, faint)}</span>}

@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, type ReactElement } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { MotionClip } from './MocapFigure';
@@ -22,9 +22,13 @@ import {
  */
 
 /** 服の配色。役割の色は服の色として残すので、青＝リーダー/ピンク＝フォロワーは変わらない */
-type Palette = { cloth: string; pants: string; skin: string; shoe: string; dress: boolean };
+type Palette = {
+  cloth: string; pants: string; skin: string; shoe: string; dress: boolean;
+  /** 動画どおりに踊るとき（engine/scoreClip.ts）。スカートをやめて足の運びを見せ、手は手のひらの形にする */
+  plain: boolean;
+};
 
-function buildPalette(color: string, skin: string, dress: boolean, shoe?: string): Palette {
+function buildPalette(color: string, skin: string, dress: boolean, plain: boolean, shoe?: string): Palette {
   const c = new THREE.Color(color);
   return {
     cloth: color,
@@ -34,6 +38,7 @@ function buildPalette(color: string, skin: string, dress: boolean, shoe?: string
     // フォロワーはタンのストラップ付きヒール（この配色が実物でいちばん多い）
     shoe: shoe ?? (dress ? '#b5834f' : '#17181f'),
     dress,
+    plain,
   };
 }
 
@@ -83,6 +88,17 @@ function Shoe({ pal }: { pal: Palette }) {
   );
 }
 
+/** 手のひら・指・親指。腕の先（つないだ手が出会う点）を手の真ん中にする */
+function Palm({ side, mat }: { side: number; mat: ReactElement }) {
+  return (
+    <group position={[0, -L_FOREARM, 0]}>
+      <mesh position={[0, 0.012, 0]} scale={[0.5, 1, 1]}><sphereGeometry args={[0.046, 14, 10]} />{mat}</mesh>
+      <mesh position={[0, -0.040, 0]} scale={[0.34, 1, 0.86]}><sphereGeometry args={[0.047, 14, 10]} />{mat}</mesh>
+      <mesh position={[0, -0.012, 0.040]} rotation={[-0.55, 0, side === 0 ? 0.12 : -0.12]}><capsuleGeometry args={[0.012, 0.034, 4, 8]} />{mat}</mesh>
+    </group>
+  );
+}
+
 /**
  * 1人ぶんの見た目。関節は rig のオブジェクト（buildRigObjects が作る階層）そのもので、
  * ここは各関節にメッシュを付けるだけ。姿勢は CoupleSolver がまとめて書き込む。
@@ -103,7 +119,8 @@ function Body({
   const skinMat = <meshStandardMaterial color={pal.skin} roughness={0.72} metalness={0} />;
   const shoeMat = <meshStandardMaterial color={pal.shoe} roughness={0.5} metalness={0.05} />;
   // ワンピースの人は脚が素肌、そうでない人はスラックス
-  const legMat = pal.dress ? skinMat : pantsMat;
+  const skirt = pal.dress && !pal.plain;
+  const legMat = skirt ? skinMat : pantsMat;
 
   return (
     <primitive object={rig.root}>
@@ -115,10 +132,10 @@ function Body({
       <primitive object={rig.hips}>
         <mesh>
           <capsuleGeometry args={[PELVIS_R, PELVIS_LEN, 6, 14]} />
-          {pal.dress ? clothMat : pantsMat}
+          {skirt ? clothMat : pantsMat}
         </mesh>
         {/* ワンピースのスカート。腰の子なので体の向きにだけ付いて回り、脚の動きでは歪まない */}
-        {pal.dress && (
+        {skirt && (
           <mesh position={[0, SKIRT_Y, 0]}>
             <cylinderGeometry args={[SKIRT_R_TOP, SKIRT_R_BOT, SKIRT_H, 24, 1, true]} />
             <meshStandardMaterial
@@ -190,10 +207,12 @@ function Body({
                   <capsuleGeometry args={[FOREARM_R, L_FOREARM - 0.1, 6, 10]} />
                   {skinMat}
                 </mesh>
-                <mesh position={[0, -L_FOREARM, 0]}>
-                  <sphereGeometry args={[HAND_R, 12, 10]} />
-                  {skinMat}
-                </mesh>
+                {pal.plain ? <Palm side={s} mat={skinMat} /> : (
+                  <mesh position={[0, -L_FOREARM, 0]}>
+                    <sphereGeometry args={[HAND_R, 12, 10]} />
+                    {skinMat}
+                  </mesh>
+                )}
               </primitive>
             </primitive>
           ))}
@@ -245,10 +264,11 @@ export function CoupleFigure({
     return s;
   }, [clip, opts]);
   // 肌の色は選んだサンプルに合わせる（写真の頭でも体はこの色で通す）
+  const plain = clip.armTimeline?.source === 'score';
   const pals = useMemo<[Palette, Palette]>(() => [
-    buildPalette(leaderColor, SAMPLE_BY_ID(leaderSample ?? '')?.skin ?? DEFAULT_SKIN, false, leaderShoe),
-    buildPalette(followerColor, SAMPLE_BY_ID(followerSample ?? '')?.skin ?? DEFAULT_SKIN, true, followerShoe),
-  ], [leaderColor, followerColor, leaderSample, followerSample, leaderShoe, followerShoe]);
+    buildPalette(leaderColor, SAMPLE_BY_ID(leaderSample ?? '')?.skin ?? DEFAULT_SKIN, false, plain, leaderShoe),
+    buildPalette(followerColor, SAMPLE_BY_ID(followerSample ?? '')?.skin ?? DEFAULT_SKIN, true, plain, followerShoe),
+  ], [leaderColor, followerColor, leaderSample, followerSample, leaderShoe, followerShoe, plain]);
 
   useFrame((_st, dt) => {
     solver.step(rigs, timeRef.current, dt);

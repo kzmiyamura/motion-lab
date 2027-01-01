@@ -71,22 +71,38 @@ describe('shownAction: 後半 4 拍に終わりの手の状態', () => {
 });
 
 describe('渦巻き（spiralInfo / turnRange / spiralGeometry）', () => {
+  it('コマに測った向きがあれば、そのコマで実際に回っている人だけに出す（1 行に 2 つのターン・2 人同時でもずれない）', () => {
+    const win = { start: 0, end: 8 * BEAT };
+    const frames: FlipFrame[] = [
+      { url: 'a', t: 0, count: 1, spin: [] },
+      { url: 'b', t: BEAT, count: 2, label: '男 右・女 左回り中', spin: [{ by: 'follower', dir: 'left', side: 'right' }, { by: 'leader', dir: 'right', side: 'left' }] },
+      { url: 'c', t: 2 * BEAT, count: 3, label: '女が左へ通る', spin: [] },
+    ];
+    const spans = frameSpans(frames, win, BEAT);
+    const at = (i: number) => flipCaption(frames, spans, i, row(), win, BEAT);
+    expect(at(0).spiral).toBeNull();
+    expect(at(1).spiral).toEqual({ direction: 'left', label: '女 左回り', side: 'right' });
+    expect(at(1).spiralOther).toEqual({ direction: 'right', label: '男 右回り', side: 'left' });
+    expect(at(1).label).toBe('');                         // 同じことを 2 回書かない
+    expect(at(2)).toMatchObject({ spiral: null, label: '女が左へ通る' });
+  });
+
   it('女のターン: 左回り・男の左手（LR）・女の位置は前半 Start・後半 End', () => {
     const a = spiralInfo(row(), 0, BEAT)!;
     expect(a).toMatchObject({ direction: 'left', side: 'right' });
-    expect(a.label).toBe('男 左手で レフトターン ×1½');
+    expect(a.label).toBe('男 左手で レフトターン1½回転');
     expect(spiralInfo(row(), 5 * BEAT, BEAT)!.side).toBe('left');
   });
   it('手の対応: RR/RL=右手、LL=左手。つなぎが無ければ手は書かない', () => {
     expect(spiralInfo(row({ diagram: diagram({ hold: 'RR' }) }), 0, BEAT)!.label).toContain('男 右手で');
     expect(spiralInfo(row({ diagram: diagram({ hold: 'RL' }) }), 0, BEAT)!.label).toContain('男 右手で');
     expect(spiralInfo(row({ diagram: diagram({ hold: 'LL' }) }), 0, BEAT)!.label).toContain('男 左手で');
-    expect(spiralInfo(row({ diagram: diagram({ hold: null }) }), 0, BEAT)!.label).toBe('レフトターン ×1½');
+    expect(spiralInfo(row({ diagram: diagram({ hold: null }) }), 0, BEAT)!.label).toBe('レフトターン1½回転');
   });
   it('男が回る・両方・右回り・向き不明', () => {
     const t = (by: 'leader' | 'both' | 'follower', direction: 'left' | 'right' | null, rotations: number | null) =>
       row({ diagram: diagram({ turn: { by, direction, rotations, kind: null }, hold: null }) });
-    expect(spiralInfo(t('leader', 'right', 1), 0, BEAT)).toMatchObject({ direction: 'right', side: 'left', label: '男がライトターン ×1' });
+    expect(spiralInfo(t('leader', 'right', 1), 0, BEAT)).toMatchObject({ direction: 'right', side: 'left', label: '男がライトターン1回転' });
     expect(spiralInfo(t('both', 'left', null), 0, BEAT)).toMatchObject({ side: 'center', label: '2人ともレフトターン' });
     expect(spiralInfo(t('follower', null, 1), 0, BEAT)).toBeNull();
     expect(spiralInfo(row({ diagram: null }), 0, BEAT)).toBeNull();

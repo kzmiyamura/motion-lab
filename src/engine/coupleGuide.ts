@@ -7,7 +7,7 @@ import { L_UPARM, L_FOREARM } from './rigDims';
  */
 
 // クリップの joints 並び（MocapFigure の J と同じ）
-const LSHO = 1, RSHO = 2, LWRI = 5, RWRI = 6, LHIP = 7, RHIP = 8;
+const LSHO = 1, RSHO = 2, LELB = 3, RELB = 4, LWRI = 5, RWRI = 6, LHIP = 7, RHIP = 8;
 const LANK = 11, RANK = 12, LEAR = 13, REAR = 14, LTOE = 17, RTOE = 18;
 
 // ペアの距離拘束[m]。弱透視の奥行き誤差で2人が重なる/離れすぎるのを止める。
@@ -23,6 +23,8 @@ export const PAIR_MIN = 0.58, PAIR_MAX = 1.02;
 // 手が 25cm 手前（女の腹の前）で止まる = 「背中に手が回っていない」の正体。
 // 手描きクリップの closed 区間にだけ効くので、CBL の通り抜けや動画は従来どおり
 const PAIR_MIN_CLOSED = 0.20;
+// 譜面のクリップ（engine/scoreClip.ts）: 2 人の距離は写真から測ってある。胴どうしが重ならない所までだけ離す
+const PAIR_MIN_SCORE = 0.40;
 export const ARM_REACH = (L_UPARM + L_FOREARM) * 0.95;
 // つないだ手の追従の鈍らせ量（0 = 即時）。腕ごとではなく共有点の側で鈍らせる
 export const HOLD_LAG = 0.5;
@@ -113,6 +115,7 @@ export type Guide = {
   ank: [AnkleChan, AnkleChan];  // [左, 右]
   footYaw: [Chan, Chan];
   wri: [AnkleChan, AnkleChan];  // 手首の目標。足首と同じ形（体ローカル + 床基準の y）
+  elb: [AnkleChan, AnkleChan];  // 肘（譜面のクリップで肘の向きを決めるのに使う）
 };
 
 // 手の速さの上限[m/s]。これを超える1フレーム移動は復元ノイズ（実測 p95 で 10m/s 超が出る）
@@ -168,6 +171,7 @@ export function buildGuide(clip: MotionClip, pid: number): Guide {
   const mkA = () => ({ x: [] as number[], y: [] as number[], z: [] as number[], w: [] as number[] });
   const aRaw = [mkA(), mkA()];
   const wRaw = [mkA(), mkA()];
+  const eRaw = [mkA(), mkA()];
   const fRaw = [{ v: [] as number[], w: [] as number[] }, { v: [] as number[], w: [] as number[] }];
   let prevYaw: number | null = null;
 
@@ -269,6 +273,10 @@ export function buildGuide(clip: MotionClip, pid: number): Guide {
     };
     hand(LWRI, LSHO, 0);
     hand(RWRI, RSHO, 1);
+    [LELB, RELB].forEach((e, s) => {
+      const ok = v[e] > 0, [lx, lz] = ok ? toLocal(j[e * 3], j[e * 3 + 2]) : [last(eRaw[s].x, 0), last(eRaw[s].z, 0)];
+      eRaw[s].x.push(lx); eRaw[s].y.push(ok ? j[e * 3 + 1] : last(eRaw[s].y, 1.1)); eRaw[s].z.push(lz); eRaw[s].w.push(ok ? 1 : 0);
+    });
   }
 
   // 手首の穴は速度ベクトルで少しだけ伸ばしてから均す（平滑化の前にやること —
@@ -305,6 +313,7 @@ export function buildGuide(clip: MotionClip, pid: number): Guide {
     // 手首は足首より窓を狭くする。信頼度を広く均すと、観測できているフレームまで
     // 手続きアニメと半々に薄まって、せっかくの実データが見えなくなる
     wri: [wch(wRaw[0]), wch(wRaw[1])],
+    elb: [wch(eRaw[0]), wch(eRaw[1])],
   };
 }
 
@@ -334,6 +343,7 @@ const MAX_PAIR_TURN = Math.PI * 4;   // [rad/s] = 720deg/s。人が相手を回�
  * （そこだけは距離そのものが振付。理由は PAIR_MIN_CLOSED のコメント）。
  */
 function pairFloorAt(clip: MotionClip, t: number): number {
+  if (clip.armTimeline?.source === 'score') return PAIR_MIN_SCORE;
   const segs = clip.armTimeline?.source === 'scripted' ? clip.armTimeline.segments : null;
   if (!segs) return PAIR_MIN;
   let cur: ArmSegment | null = null;

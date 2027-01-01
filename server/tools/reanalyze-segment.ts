@@ -2,7 +2,7 @@
  * 間違えている区間だけを AI に解析し直させる（全体の再解析は 1 回でキャッシュ読み約 55 万トークン。数秒の区間なら桁が違う）。
  *
  * Usage（server/ で）:
- *   npx tsx tools/reanalyze-segment.ts --job <jobId> --from <秒> --to <秒> [--model sonnet|opus] [--apply]
+ *   npx tsx tools/reanalyze-segment.ts --job <jobId> --from <秒> --to <秒> [--model <既定は Opus 5.6>] [--apply]
  *     [--tag <名前>] [--images overview,detail] [--step 0.2] [--dstep 0.3] [--max-turns 8] [--dry]
  *   --auto  … 再解析の候補の窓を一覧するだけ（--job だけ要る。claude は呼ばない）
  *   --dry   … claude を呼ばず、digest と画像だけ作ってプロンプトの大きさを出す
@@ -17,7 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import dotenv from 'dotenv';
-import { buildClaudeArgs, makeWorkdir, removeWorkdir, runClaudeAnchorReport } from '../src/claudeRunner.js';
+import { buildClaudeArgs, claudeEnv, makeWorkdir, READ_MODEL, removeWorkdir, runClaudeAnchorReport } from '../src/claudeRunner.js';
 import { extractClaudeUsage } from '../src/claudeUsage.js';
 import { buildSegmentDigest, buildSegmentPrompt, extractHandRules, parseSegmentAnswer } from '../src/segmentDigest.js';
 import { applyRowsToResult } from '../src/segmentApply.js';
@@ -63,10 +63,10 @@ async function main(): Promise<number> {
   }
   const from = Number(opt('from')), to = Number(opt('to'));
   if (!jobId || !Number.isFinite(from) || !Number.isFinite(to) || to <= from) {
-    console.error('Usage: reanalyze-segment.ts --job <jobId> --from <秒> --to <秒> [--model sonnet|opus] [--apply]');
+    console.error('Usage: reanalyze-segment.ts --job <jobId> --from <秒> --to <秒> [--model <名前>] [--apply]');
     return 1;
   }
-  const model = opt('model') ?? null;
+  const model = opt('model') ?? READ_MODEL;
   const tag = opt('tag');
   const jobDir = path.join(STORAGE, 'analysis-jobs', jobId);
   const outDir = path.join(jobDir, 'out');
@@ -145,7 +145,7 @@ async function main(): Promise<number> {
   const started = Date.now();
   const stdout = await new Promise<string>((resolve, reject) => {
     const proc = spawn(CLAUDE_BIN, buildClaudeArgs('turnJudge', opt('max-turns', '8')!, model), {
-      cwd: work, env: { ...process.env }, shell: process.platform === 'win32',
+      cwd: work, env: claudeEnv(), shell: process.platform === 'win32',
     });
     let out = '', err = '';
     proc.stdout.on('data', d => { out += d.toString(); });

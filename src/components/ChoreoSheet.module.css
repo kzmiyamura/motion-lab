@@ -327,6 +327,40 @@
 }
 
 /* ふつうの言葉で書く行（engine/plainMove.ts）の手の文 */
+.story {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0;
+  font-size: 0.95em;
+  line-height: 1.5;
+}
+
+.story > div {
+  display: grid;
+  grid-template-columns: 4em 1fr;
+}
+
+.story dt {
+  opacity: 0.7;
+}
+
+.story dd {
+  margin: 0;
+}
+
+.see3d {
+  justify-self: start;
+  margin: 4px 0;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid #3d8bff;
+  border-radius: 999px;
+  background: rgba(61, 139, 255, 0.16);
+  color: inherit;
+  font: inherit;
+  font-size: 0.9em;
+  cursor: pointer;
+}
+
 .plainHands {
   margin: 2px 0 0;
   line-height: 1.5;

@@ -40,6 +40,8 @@ export interface PresetStages {
   contestedFrames: boolean;
   /** 技イベントごとの一覧画像（make_strips.py） */
   eventStrips: boolean;
+  /** 頭から終わりまでの続き写真と、無音でも足と技から出すカウント（flow_stage.py。analyze_pair.py が前提。FLOW_SHEETS=1 のときだけ） */
+  flowSheets: boolean;
   /** デバッグ動画・骨格人形動画の H.264 変換 */
   debugVideos: boolean;
   /** Claude 後: normalize_routine.py（振付シート化） */
@@ -74,7 +76,7 @@ export const PRESETS: Record<string, PresetDef> = {
     name: 'salsa-pair',
     stages: {
       leaderAnchor: true, refineEvents: true, turnJudge: true, beats: true, onBeat: true,
-      contestedFrames: true, eventStrips: true, debugVideos: true,
+      contestedFrames: true, eventStrips: true, flowSheets: true, debugVideos: true,
       normalizeRoutine: true, moveFrames: true, sceneFrames: true,
     },
     copySalsaKnowledge: true,
@@ -94,7 +96,7 @@ export const PRESETS: Record<string, PresetDef> = {
     name: 'general',
     stages: {
       leaderAnchor: false, refineEvents: false, turnJudge: false, beats: true, onBeat: false,
-      contestedFrames: false, eventStrips: false, debugVideos: false,
+      contestedFrames: false, eventStrips: false, flowSheets: false, debugVideos: false,
       normalizeRoutine: false, moveFrames: false, sceneFrames: false,
     },
     promptFile: 'general-prompt.md',

@@ -22,6 +22,7 @@ LOCAL_SEC 秒で合わせ、余白を足してから縦横比 CROP_ASPECT（2:3 
   - 左右の入れ替わり（tracks.json の主ペアの腰の位置。normalize_routine が CV の CBL と重なるものだけ
     routine.moves[].sides.swapAt に残す）: 通過の瞬間と、抜けた後に2人とも写った最初のコマ
   - 回転（summary.events の Turn の spin.from〜to）: 回転中・回り始め・向き直り
+  - 流れで読んだ行（story）は、どれも 3D の人形と同じ体の動き（summary.dancePath / danceTurns）から選ぶ（flow_moments）
   足りない分は一番広い隙間の真ん中で埋める。各コマに技の頭からの拍（routine.grid.beatSec）と短い説明を付ける
   （「2 男 右足」「5 通過」「7 右回り中」）。説明は画像に焼かず index.json に入れ、アプリが文字の大きさを決める
 
@@ -32,11 +33,12 @@ LOCAL_SEC 秒で合わせ、余白を足してから縦横比 CROP_ASPECT（2:3 
   <out_dir>/index.json            {"version": 2, "complete": bool,
                                    "moves": [{"index", "start", "end", "url",
                                               "frames": [{"t", "url", "count", "label"}],
-                                              "flip": [{"t", "url", "count", "label", "key"?, "half"?}]}]}
+                                              "flip": [{"t", "url", "count", "label", "key"?, "half"?, "spin"?}]}]}
                                   index は routine.moves の 0 始まりの位置。url は帯。画像が作れなかった技は載せない。
                                   count は技の頭から数えた拍（1〜8）、label はそのコマの説明（空文字もある）。
                                   flip[] は frames[] とは別に足すだけ（frames[] は変えない）。key=true は見どころのコマ、
-                                  half=true は拍の間（&）のコマ（count は直前の拍、label は「&」）
+                                  half=true は拍の間（&）のコマ（count は直前の拍、label は「&」）。
+                                  spin = [{by, dir, side}] はそのコマで回っている人（流れで読んだ行だけ。空 = だれも回っていない）
 何度実行しても同じ結果になる（out_dir 内の古い jpg は消してから書く）。
 
 Usage: python make_move_frames.py <video_path> <tracks.json> <result.json> <measurements.json> <out_dir> <url_prefix> [--only=2,5] [--no-flip]
@@ -333,6 +335,52 @@ def key_moments(mv, t0, t1, series, crosses, events):
     return out
 
 
+TURN_EDGE = .15   # 回り始め・回り終わりのこの秒数は、写真ではまだ回って見えない
+
+
+def turning_at(turns, t):
+    """t に回っている人の説明（「男 左回り中」「男 左・女 右回り中」）。だれも回っていなければ None"""
+    d = {q["by"]: "左" if q["turns"] > 0 else "右" for q in turns or [] if q["t0"] + TURN_EDGE <= t <= q["t1"] - TURN_EDGE}
+    if not d:
+        return None
+    return "・".join(f"{ja} {d[by]}" for by, ja in (("leader", "男"), ("follower", "女")) if by in d) + "回り中"
+
+
+def spins_at(turns, runs, t):
+    """t に回っている人 [{by, dir, side}]（dir = 本人の回る向き、side = 画面のどちら側にいるか。分からなければ None）。女性が先"""
+    f = pair_sides.side_at(runs, t, .2)
+    out = []
+    for by in ("follower", "leader"):
+        q = next((q for q in turns if q["by"] == by and q["t0"] <= t <= q["t1"]), None)
+        if q:
+            out.append({"by": by, "dir": "left" if q["turns"] > 0 else "right",
+                        "side": f if by == "follower" or f is None else {"left": "right", "right": "left"}[f]})
+    return out
+
+
+def flow_moments(mv, t0, t1, beat, series, crosses, turns, path=None):
+    """流れで読んだ行（story）の見どころ [(t, label, 優先度)]。3D の人形と同じ体の動き（dancePath / danceTurns）だけで選ぶ:
+    始まり・終わり（女性の側）、オープンブレイクで 2 人が一番離れた時、左右の入れ替わりごと、
+    男女それぞれの 1 回ごとのターン（通りながらの半回転は入れ替わりに含める）"""
+    end = max(t0, t1 - 0.05)
+    runs = pair_sides.settled_runs(series)
+    side = lambda t: SIDE_JA.get(pair_sides.side_at(runs, t, .3))
+    named = lambda word, t: f"{word}（女は{side(t)}）" if side(t) else word
+    passes = [c for c in crosses if t0 <= c["t"] < t1]
+    out = [(t0, named("スタート", t0), 0), (end, named("終わり", end), 3)]
+    out += [(c["t"], f"女が{SIDE_JA[c['to']]}へ通る", 1) for c in passes]
+    if mv.get("entryMove") == "open_break" and beat:   # 6 のあたり（5 から始まる行の頭から 1 拍前後）
+        six = t0 + ((6 - start_count_of(mv)) % 8) * beat
+        t = pair_sides.widest(path, max(t0 + MIN_KEY_GAP, six - .5 * beat), min(six + 1.2 * beat, end))
+        out += [(t, "オープンブレイク", 1)] if t else []
+    for q in turns:
+        a, b = max(q["t0"], t0), min(q["t1"], end)
+        if b - a < TURN_MIN_OVERLAP or (q["by"] == "follower" and abs(q["turns"]) < .8 and any(q["t0"] - .3 <= c["t"] <= q["t1"] + .3 for c in passes)):
+            continue
+        out.append(((a + b) / 2, turning_at(turns, (a + b) / 2), 2))
+    return out
+
+
 def pick_frames(cands, t0, t1, n):
     """優先度の順に MIN_KEY_GAP 以上離れたものを n 個まで取り、足りなければ一番広い隙間の真ん中で埋める。
     戻り値 [(t, label|None)]（時刻順。label None は埋めたコマ）"""
@@ -353,15 +401,17 @@ def pick_frames(cands, t0, t1, n):
     return sorted(chosen)
 
 
-def labeled_frames(mv, t0, t1, beat, series, crosses, events):
-    """1つの技のコマ [(t, count, label)]。見どころのコマに説明を付け、間を埋めたコマは拍の説明（On2）"""
+def labeled_frames(mv, t0, t1, beat, series, crosses, events, turns=None, path=None):
+    """1つの技のコマ [(t, count, label)]。見どころのコマに説明を付け、間を埋めたコマは拍の説明（On2）。
+    turns = summary.danceTurns・path = summary.dancePath（流れで読んだ行だけ。series / crosses も dancePath から作ったものを渡す）"""
     counts = mv.get("counts") or 8
-    picks = pick_frames(key_moments(mv, t0, t1, series, crosses, events), t0, t1, frame_count(counts))
+    cands = key_moments(mv, t0, t1, series, crosses, events) if turns is None else flow_moments(mv, t0, t1, beat, series, crosses, turns, path)
+    picks = pick_frames(cands, t0, t1, frame_count(counts))
     out = []
     for t, label in picks:
         c = count_of(t, t0, beat, counts, start_count_of(mv))
         if label is None:
-            label = fill_label(mv, c)
+            label = turning_at(turns, t) or fill_label(mv, c)
         out.append((t, c, label))
     return out
 
@@ -443,8 +493,9 @@ def render_flip_tile(frame, crop):
     return cv2.resize(tile, (FLIP_W, FLIP_H), interpolation=cv2.INTER_AREA)
 
 
-def make_flip(cap, mv, t0, t1, beat, keys, frames, pids, global_box, out_dir, url_prefix, stem):
-    """1つの技のめくり用コマを書き出し、index.json の flip[] を返す"""
+def make_flip(cap, mv, t0, t1, beat, keys, frames, pids, global_box, out_dir, url_prefix, stem, spins=None):
+    """1つの技のめくり用コマを書き出し、index.json の flip[] を返す。
+    spins(t) = その時刻に回っている人（spins_at。流れで読んだ行だけ）。渦巻き矢印はこれで出す"""
     shots = []
     for t, count, label, is_key, half in flip_times(t0, t1, beat, mv.get("counts") or 8, keys, start_count_of(mv)):
         frame = grab(cap, t)
@@ -462,6 +513,8 @@ def make_flip(cap, mv, t0, t1, beat, keys, frames, pids, global_box, out_dir, ur
             shot["key"] = True
         if half:
             shot["half"] = True
+        if spins:
+            shot["spin"] = spins(t)
         shots.append(shot)
     return shots
 
@@ -522,6 +575,8 @@ def main():
         sys.exit(1)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     duration = (cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0) / fps or None
+    if summary.get("danceSegments"):   # 動画が頭に戻った後のコマを最後の技に入れない（scene.py）
+        duration = min(duration or 1e9, max(b for _, b in summary["danceSegments"]))
 
     os.makedirs(out_dir, exist_ok=True)
     # 古い画像を消す前に index を空にしておく（消えた画像を指す index が残らないように）
@@ -530,8 +585,12 @@ def main():
         os.remove(old)
 
     # 見どころ（左右の入れ替わり・回転）を選ぶ材料: 主ペアの立ち位置の時系列と CV の技イベント
-    series = pair_sides.follower_series(tracks)
+    path = summary.get("dancePath") if all(isinstance(m.get("story"), dict) for m in moves) else None   # 流れで読んだ行は 3D と同じ動きから
+    series = pair_sides.path_series(path) if path else pair_sides.follower_series(tracks)
     crosses = pair_sides.crossings(pair_sides.settled_runs(series))
+    turns = summary.get("danceTurns") or [] if path else None
+    runs = pair_sides.settled_runs(series)
+    spins = (lambda t: spins_at(turns, runs, t)) if path else None
     events = [e for e in (summary.get("events") or []) if isinstance(e, dict)]
     grid_beat = ((routine.get("grid") or {}).get("beatSec"))
     beat = grid_beat if isinstance(grid_beat, (int, float)) and grid_beat > 0 else beat_interval(routine, summary)
@@ -544,7 +603,7 @@ def main():
         t0, t1 = win
         stem = f"{i + 1:02d}_{t0:05.1f}"
         tiles, shots = [], []
-        keys = labeled_frames(mv, t0, t1, beat, series, crosses, events)
+        keys = labeled_frames(mv, t0, t1, beat, series, crosses, events, turns, path)
         for t, count, label in keys:
             frame = grab(cap, t)
             if frame is None:
@@ -570,7 +629,7 @@ def main():
         }
         if flip:
             entry["flip"] = make_flip(cap, mv, t0, t1, beat, keys, frames, pids, global_box,
-                                      out_dir, f"{url_prefix.rstrip('/')}", stem)
+                                      out_dir, f"{url_prefix.rstrip('/')}", stem, spins)
         entries.append(entry)
         # 1枚できるたびに index.json を書き直す（作っている途中にレポートを開いても、できた分の写真は出る）
         write_index(out_dir, entries, done=False)

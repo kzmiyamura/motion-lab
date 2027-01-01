@@ -1534,6 +1534,42 @@ def prefer_follower_turn(mv, fspin):
     return f"followerTurn:{move}->{mv['move']}"
 
 
+def read_in_flow(mv):
+    """続き写真で流れを通して読んだ行か（runner が story を書く）。技の種類・向き・回転数を CV で書き換えず、食い違いは印だけ付ける。
+    CV のターンは 2 つの動き（前のターンの終わり＋次の半回転）を足して数えることがある（116859cb の 1 行目:
+    Claude の左を CV の右 2 回転に書き換えて間違いにした。2027-01-01 ユーザー指摘）"""
+    return isinstance(mv.get("story"), dict)
+
+
+def flag_direction(mv, spin, turns=None, t0=None, t1=None):
+    """read_in_flow の行用: 向きが測定と逆なら、書き換えずに測った向きを残して自信を下げる。戻り値は印（同じなら None）。
+    turns = summary.danceTurns（全コマを通した体の向き。dance_track.turn_list）があれば、男女それぞれをそれで確かめる。
+    無ければ従来の CV のターン（前のターンの終わりと次の半回転を足して数えることがある）"""
+    turn = mv.get("turn")
+    if turns is not None:
+        told = [(turn.get("by"), turn)] if isinstance(turn, dict) else []
+        told += [("leader", mv["leaderTurn"])] if isinstance(mv.get("leaderTurn"), dict) else []
+        for by, t in told:
+            if t.get("direction") not in DIR_SHORT:
+                continue
+            same = other = 0.0
+            for q in turns:
+                if q["by"] != by and by != "both":
+                    continue
+                part = max(0.0, min(q["t1"], t1) - max(q["t0"], t0)) / max(0.05, q["t1"] - q["t0"])
+                n = q["turns"] * part
+                same, other = (same + abs(n), other) if (n > 0) == (t["direction"] == "left") else (same, other + abs(n))
+            if same < 0.25 and other >= 0.4:
+                t["cvDirection"] = "right" if t["direction"] == "left" else "left"
+                return f"directionDiffers:{by}:{t['direction']}"
+        return None
+    if not isinstance(turn, dict) or turn.get("by") not in ("follower", "both") or spin is None \
+            or turn.get("direction") not in DIR_SHORT or turn["direction"] == spin[0]:
+        return None
+    turn["cvDirection"] = spin[0]
+    return f"directionDiffers:{turn['direction']}/{spin[0]}"
+
+
 def check_direction(mv, spin):
     """Claude の回る向きが CV の数えた向きと逆なら CV に合わせて「?」を付ける。戻り値は直した印（変えなければ None）。
     Claude はストリップ画像（上限 12 件）の無いターンを推測で書くことがあり、581ef6a2 の 0:01.76 の行は
@@ -1841,15 +1877,29 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
     if not moves:
         return result
     timing, timing_src = resolve_timing(routine, result, default_timing)
+    segs = (summary or {}).get("danceSegments")   # 踊りの区間（scene.py）。一時停止・動画が頭に戻った後に始まる行は捨てる
+    if isinstance(segs, list) and segs:
+        moves = [m for m in moves if any(a - DEFAULT_UNIT8 / 2 <= m["start"] < b for a, b in segs)] or moves
+        if _num(duration):
+            duration = min(duration, max(b for _, b in segs))
 
     beats = grid_from_beats(summary)
+    manual_phase_used = False
     starts = [m["start"] for m in moves]
     if duration is None or not _num(duration):
         duration = None
     swap_fit = None
     mp = (summary or {}).get("manualPhase")
     manual_sec = float(mp["sec"]) if isinstance(mp, dict) and _num(mp.get("sec")) else None   # 無音の動画に人が置いたカウント 1
-    manual_phase_used = False
+    est = (summary or {}).get("countEstimate")   # 足と技が別々に一致した無音の「1」（count_estimate.py）。人が置いた 1 があればそちら
+    est = est if isinstance(est, dict) and est.get("status") == "ok" \
+        and _num(est.get("count1Sec")) and _num(est.get("period8Sec")) and est["period8Sec"] > 0 else None
+    if est and manual_sec is not None:
+        # 人が置いた 1 がある: 1 周の長さは足と技、位置は人。0.7 拍より食い違うときは足と技を使わない
+        p = float(est["period8Sec"])
+        off = ((manual_sec - float(est["count1Sec"])) / p + 0.5) % 1 - 0.5
+        est = dict(est, count1Sec=manual_sec) if abs(off) * 8 <= 0.7 else None
+        manual_phase_used = est is not None
     provisional = False   # 位相を確定できず暫定の格子を使ったか（無音で入れ替わりの門に落ちたとき）
     sb = swap_beat if _num(swap_beat) else swap_beat_for(summary)
     downbeat = downbeat_from_beats(summary) if beats else None
@@ -1863,6 +1913,9 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
             if phase is None:
                 phase = best_phase(starts, period, [first + beat * k for k in range(8)])
         tempo_src = "audio"
+    elif est:
+        period = float(est["period8Sec"])
+        beat, phase, tempo_src = period / 8, float(est["count1Sec"]) % period, "feet"
     else:
         guess = salsa_unit8(unit8_from_routine(moves)) or DEFAULT_UNIT8
         swaps = swap_times(summary)
@@ -1934,6 +1987,9 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
         mv["claudeStart"] = round(grp[0]["start"], 2)   # Claude が映像で読んだ技の始まり（暫定の格子の行の頭に使う。reanchor_rows）
         mv["counts"] = 8 * max(1, n8)
         turn, capped = clean_turn(mv.get("turn"), mv, cv_turns_near(summary, grp[0]))
+        if capped and read_in_flow(mv) and isinstance(turn, dict):
+            r = (mv.get("turn") or {}).get("rotations")   # 流れで数えた回数は削らない（文の「2回半」と技名が食い違う）
+            turn["rotations"] = round_half(r) if _num(r) and 0 < r <= 4 else turn.get("rotations")
         mv["turn"] = turn
         if capped:
             c = mv.get("confidence")
@@ -1973,8 +2029,9 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
             w0 = final_starts[k]
             w1 = final_starts[k + 1] if k + 1 < len(out) else w0 + (mv.get("counts") or 8) * beat
             w2 = (final_starts[k + 2] if k + 2 < len(out) else w1 + (out[k + 1].get("counts") or 8) * beat) if k + 1 < len(out) else None
-        ft = prefer_follower_turn(mv, cv_spin_info(summary, w0, w1, beat=beat))
-        if not ft:
+        seen = read_in_flow(mv)
+        ft = None if seen else prefer_follower_turn(mv, cv_spin_info(summary, w0, w1, beat=beat))
+        if not ft and not seen:
             t2 = (out[k + 2]["start"] if k + 2 < len(out) else t1 + (out[k + 1].get("counts") or 8) * beat) \
                 if k + 1 < len(out) else None
             ft = spilled_turn(mv, summary, w0, w1, w2 if w2 is not None else t2, beat)
@@ -1982,20 +2039,21 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
             mv["turnCheck"] = ft
             mark_uncertain(mv)
         before = mv.get("move")
-        flip = check_direction(mv, cv_spin(summary, w0, w1, beat=beat))
+        spin = cv_spin(summary, w0, w1, beat=beat)
+        flip = flag_direction(mv, spin, (summary or {}).get("danceTurns"), w0 - beat, w1 + beat) if seen else check_direction(mv, spin)
         if flip:
             mv["directionCheck"] = flip
             mark_uncertain(mv)
         # 手が分からない女性のターンは、男が上げた手から普通のつなぎを推す（「?」は付けない）
         infer_hold(mv, summary, t0, t1, w0, w1)
-        fix = check_pass(mv, cv_pass_side(summary, t0, t1))
+        fix = None if seen else check_pass(mv, cv_pass_side(summary, t0, t1))
         if fix:
             mv["passCheck"] = fix
             fixes.append(fix)
             if mv["move"] != before and mv["move"] in DEFAULT_NAME:
                 mv["name"] = DEFAULT_NAME[mv["move"]]
             mark_uncertain(mv)
-        ms = check_multi_swap(mv, cv_swaps_in(summary, t0, t1))
+        ms = None if seen else check_multi_swap(mv, cv_swaps_in(summary, t0, t1))
         if ms:
             mv["swapCheck"] = ms
             fixes.append(ms)
@@ -2006,7 +2064,7 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
                 if ft:
                     mv["turnCheck"] = ft
         # 回転数を技の普通の回数へ（技の種類が決まった後で）
-        rot = apply_rotation_prior(mv, cv_spin_info(summary, w0, w1, beat=beat), beat)
+        rot = None if seen else apply_rotation_prior(mv, cv_spin_info(summary, w0, w1, beat=beat), beat)
         if rot:
             mv["rotationCheck"] = rot
         # リードする手: 片手でつないでいれば男性のその手、無ければ CV が見た頭上に上がった手
@@ -2026,7 +2084,8 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
                     # on2-timing-and-terms.md §8-7: 入れ替わりの無い左回転は left_turn）
                     mv["move"] = f"{turn['direction']}_turn"
         q = bool(re.search(r"[?？]$", mv.get("name") or ""))
-        tn = turn_name(mv)
+        # 流れで読んだ行の名前は 2 つの動きを順に書いてある（「レフト1回→ライト3回」）ので、1 つのターンの名前に縮めない
+        tn = None if seen else turn_name(mv)
         if tn:
             mv["name"] = tn if (tn.endswith("?") or not q) else tn + "?"
         steps = clean_steps(mv.get("steps"))
@@ -2037,9 +2096,10 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
         mv["steps"] = steps or template_steps(mv, timing)
         mv["stepsSource"] = "claude" if steps else "template"
 
-    if GHOST_CBL_BACK:
-        fixes += move_ghost_cbl_back(out, summary, timing, beat)
-    fixes += check_inside_turns(out, beat, timing, summary)
+    if not any(read_in_flow(m) for m in out):
+        if GHOST_CBL_BACK:
+            fixes += move_ghost_cbl_back(out, summary, timing, beat)
+        fixes += check_inside_turns(out, beat, timing, summary)
 
     # カウントの位相: 行の割り当て・行の中身の判定は上の格子のままにして、行の頭の時刻だけを通過の位置で補正する。
     # 音（audio / audio+dance の downbeat）で頭を決めたものは音が正しいので触らない。
@@ -2047,7 +2107,9 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
     phase_fix = 0.0
     phase_ran = False
     old_starts = [m["start"] for m in out]
-    if not (downbeat and downbeat.get("source") in TRUSTED_DOWNBEAT_SOURCES) and not manual_phase_used:
+    # 足と技が別々に一致した 1（feet）も触らない（通過の位置で補正すると 1 拍ずれた）
+    fixed_phase = manual_phase_used or tempo_src == "feet"
+    if not (downbeat and downbeat.get("source") in TRUSTED_DOWNBEAT_SOURCES) and not fixed_phase:
         old = [m["start"] for m in out]
         phase_ran = True
         sw_t = swap_times(summary)
@@ -2066,7 +2128,7 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
                     mv["start"] = round(s, 2)
                 routine["phaseLocal"] = [round(x, 2) for x in local]
 
-    pulled = [] if manual_phase_used else pull_turn_heads(out, summary, beat)
+    pulled = [] if fixed_phase else pull_turn_heads(out, summary, beat)
     if pulled:
         routine["turnHeadPulls"] = len(pulled)
 
@@ -2095,6 +2157,8 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
         routine["grid"]["provisional"] = True
     if manual_phase_used:
         routine["grid"]["phaseSource"] = "manual"
+    elif tempo_src == "feet":
+        routine["grid"]["phaseSource"] = "feet"
     if downbeat:
         routine["grid"]["phaseSource"] = "downbeat"
         routine["grid"]["downbeatSource"] = downbeat.get("source")
@@ -2164,6 +2228,58 @@ def reanchor_rows(result, start_count=ROW_START_COUNT):
     return result
 
 
+PATH_QUIET = 0.3     # 行の境目の前後この秒数のうち、2 人がいちばん回っていない瞬間を「始まり・終わり」として見る
+PATH_TURNING = 200   # それでもどちらかがこの速さ [度/秒] より速く回っていれば「回っている途中」（並び方は書かない）
+
+
+def path_at(paths, t):
+    """t のころの 2 人（summary.dancePath = dance_track.path_list の並び）: (並び方, 女が画面の右にどれだけずれているか [m])。
+    並び方は face 向かい合う / shadow_f 女が前で同じ向き / shadow_m 男が前で同じ向き / back 背中合わせ / side 横並び / None 回っている途中。
+    その時刻の記録が無ければ None"""
+    for p in paths:
+        m, w, dt = p["leader"], p["follower"], p["dt"]
+        n = len(m["yaw"])
+        ks = [k for k in range(n) if abs(p["t0"] + k * dt - t) <= PATH_QUIET + 1e-6]
+        if not ks:
+            continue
+
+        def spin(k):
+            a, b = max(0, k - 1), min(n - 1, k + 1)
+            return max(abs(q["yaw"][b] - q["yaw"][a]) for q in (m, w)) / (max(1, b - a) * dt)
+        k = min(ks, key=lambda k: spin(k) + 100 * abs(p["t0"] + k * dt - t))
+        dx, dz = w["x"][k] - m["x"][k], w["z"][k] - m["z"][k]
+        if spin(k) > PATH_TURNING:
+            return None, dx
+        to = math.degrees(math.atan2(dx, dz))                     # 男から見た女の方角（yaw と同じ測り方）
+        off = lambda a: abs((a + 180) % 360 - 180)                # 正面からのずれ
+        bm, bw = off(to - m["yaw"][k]), off(to + 180 - w["yaw"][k])
+        front = ["front" if v <= 60 else "behind" if v >= 120 else "side" for v in (bm, bw)]
+        return {("front", "front"): "face", ("front", "behind"): "shadow_f", ("behind", "front"): "shadow_m",
+                ("behind", "behind"): "back"}.get(tuple(front), "side"), dx
+    return None
+
+
+def apply_path(result, summary):
+    """流れで読んだ行（story）の始まりと終わりの並び方と立ち位置を、全コマを通した体の動き（summary.dancePath。3D の人形と同じ材料）で書く。
+    facing = {start, end}（path_at の並び方）。技の種類と回転数から組み立てる「始 → 終」は、途中で 2 つ回る行などでずれるため"""
+    routine = (result or {}).get("routine") or {}
+    paths = (summary or {}).get("dancePath")
+    rows = [m for m in routine.get("moves") or [] if isinstance(m, dict) and _num(m.get("start"))]
+    if not (isinstance(paths, list) and paths and rows and all(read_in_flow(m) for m in rows)):
+        return result
+    unit = (routine.get("grid") or {}).get("unitSec")
+    edges = [m["start"] for m in rows] + [rows[-1]["start"] + (unit if _num(unit) else DEFAULT_UNIT8)]
+    at = [path_at(paths, t) for t in edges]
+    swaps = [c["t"] for c in pair_sides.crossings(pair_sides.settled_runs(pair_sides.path_series(paths)))]
+    for mv, a, b, t0, t1 in zip(rows, at, at[1:], edges, edges[1:]):
+        mv["facing"] = {"start": a and a[0], "end": b and b[0]}
+        mv["sides"] = dict(mv.get("sides") or {}, swapAt=[t for t in swaps if t0 <= t < t1])
+        for key, v in (("followerStart", a), ("followerEnd", b)):
+            if v and abs(v[1]) >= pair_sides.PATH_SIDE_M:
+                mv["sides"] = dict(mv.get("sides") or {}, **{key: "right" if v[1] > 0 else "left"})
+    return result
+
+
 def main():
     pos = [a for a in sys.argv[1:] if not a.startswith("--")]
     opts = dict(a[2:].split("=", 1) for a in sys.argv[1:] if a.startswith("--") and "=" in a)
@@ -2191,6 +2307,7 @@ def main():
     normalize(result, summary, duration, default_timing, tracks, sb)
     if opts.get("row-start", str(ROW_START_COUNT)) == "5":
         reanchor_rows(result)
+    apply_path(result, summary)
     after = len(((result.get("routine") or {}).get("moves") or []))
     tmp = result_path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:

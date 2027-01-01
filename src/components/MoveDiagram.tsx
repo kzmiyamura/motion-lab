@@ -63,7 +63,7 @@ export function MoveDiagram({ data }: { data: MoveDiagramData }) {
 
   const turn = data.turn;
   const turner = turn && turn.by === 'leader' ? { x: mx, color: BLUE, head: blueHead } : turn ? { x: endX, color: PINK, head: pinkHead } : null;
-  const rot = turn?.rotations ? `×${fmtRotations(turn.rotations)}` : '';
+  const rot = turn?.rotations ? `${fmtRotations(turn.rotations)}回転` : '';
   const word = turn ? turn.word ?? turnWord(turn, data.move) : '';
 
   return (
@@ -95,7 +95,7 @@ export function MoveDiagram({ data }: { data: MoveDiagramData }) {
               fill="none" stroke={PINK} strokeWidth={2.2} strokeDasharray={passKnown ? undefined : '5 3'}
               markerEnd={`url(#${pinkHead})`} />
             <text x={mx} y={cy + (bulge > 0 ? 12 : -4)} textAnchor="middle" fontSize={9} fill={PINK}>
-              {passKnown ? `男の${data.pass === 'left' ? '左' : '右'}側を通る` : '反対側へ'}
+              {passKnown ? `男の${data.pass === 'left' ? '左' : '右'}側を${data.twice ? '2回' : ''}通る` : '反対側へ'}
             </text>
             <Person x={endX} label="女" color={PINK} ghost />
           </g>

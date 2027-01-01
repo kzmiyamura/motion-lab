@@ -12,6 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { READ_MODEL } from '../src/claudeRunner.js';
 import { parseHands, type ParsedHands } from '../src/segmentDigest.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -69,7 +70,7 @@ for (const f of readdirSync(GT_DIR).filter(x => x.endsWith('.json')).sort()) {
     if (!dry) {
       const from = Math.max(0, Math.round((h.t - half) * 10) / 10), to = Math.round((h.t + half) * 10) / 10;
       const r = spawnSync('npx', ['tsx', 'tools/reanalyze-segment.ts', '--job', gt.job, '--from', String(from), '--to', String(to),
-        '--model', 'sonnet', '--tag', tag, '--look', '1.5', ...pass], { cwd: SERVER_DIR, encoding: 'utf-8', shell: true, env: { ...process.env } });
+        '--model', READ_MODEL, '--tag', tag, '--look', '1.5', ...pass], { cwd: SERVER_DIR, encoding: 'utf-8', shell: true, env: { ...process.env } });
       const outFile = path.join(STORAGE, 'analysis-jobs', gt.job, 'out', `segment-${from}-${to}.${tag}.json`);
       if (existsSync(outFile)) {
         const rec = JSON.parse(readFileSync(outFile, 'utf-8')) as { rows: Array<{ start: number; hands: string; name: string }> | null; usage: { output_tokens: number; cache_creation_input_tokens: number; cache_read_input_tokens: number; num_turns: number } | null };

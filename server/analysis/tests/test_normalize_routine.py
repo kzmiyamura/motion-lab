@@ -298,6 +298,100 @@ class SwapGridTest(unittest.TestCase):
         self.assertFalse(r.get("phaseLocal"))
         self.assertNotIn("turnHeadPulls", r)
 
+    def test_silent_count_estimate_gives_confirmed_grid(self):
+        # 無音でも足と技が一致した「1」（countEstimate）があれば、その周期・位置の格子になり、暫定扱いにしない
+        def run(**summary):
+            res = {"routine": {"moves": [mv(round(k * 2.68 + 3.65, 2), "cbl") for k in range(10)]}}
+            normalize(res, {"beatGrid": None, **summary}, duration=32)
+            return res["routine"]["grid"]
+
+        est = {"status": "ok", "count1Sec": 3.65, "period8Sec": 2.68}
+        g = run(countEstimate=est)
+        self.assertEqual((g["source"], g["phaseSource"]), ("feet", "feet"))
+        self.assertNotIn("provisional", g)
+        self.assertAlmostEqual(g["unitSec"], 2.68, delta=0.001)
+        self.assertAlmostEqual(g["phaseSec"], 3.65 - 2.68, delta=0.001)
+        # 合格していない推定は使わない。人が置いた 1 があればそちら
+        g = run(countEstimate={"status": "unknown", "count1Sec": None, "period8Sec": None})
+        self.assertTrue(g.get("provisional"))
+        g = run(countEstimate=est, manualPhase={"sec": 3.0})   # 2 拍ずれ: 足と技は使わない
+        self.assertEqual((g["phaseSource"], g["source"] == "feet"), ("manual", False))
+        g = run(countEstimate=est, manualPhase={"sec": 3.55})   # ほぼ同じ: 1 周の長さは足と技、位置は人
+        self.assertEqual((g["phaseSource"], g["source"]), ("manual", "feet"))
+        self.assertAlmostEqual(g["phaseSec"], 3.55 - 2.68, delta=0.001)
+
+    def test_rows_after_the_reel_restarts_are_dropped(self):
+        # 踊りの区間が分かれば、動画が頭に戻った後（24.1 秒〜）に始まる行は捨て、最後の行も区間で終わる
+        def run(**summary):
+            res = {"routine": {"moves": [mv(round(k * 2.6 + 2.1, 2), "cbl") for k in range(10)]}}
+            normalize(res, {"beatGrid": None, "countEstimate": {"status": "ok", "count1Sec": 2.1, "period8Sec": 2.6}, **summary}, duration=27.7)
+            return res["routine"]["moves"]
+
+        self.assertEqual(len(run()), 10)
+        out = run(danceSegments=[[0.46, 24.14]])
+        self.assertEqual((len(out), out[-1]["counts"]), (9, 8))
+        self.assertAlmostEqual(out[-1]["start"], 22.9, delta=0.01)
+        # 区間の読み違いで 1 行も残らないときは、行を消さない
+        self.assertEqual(len(run(danceSegments=[[40, 50]])), 10)
+
+    def test_rows_read_in_flow_are_not_rewritten_by_cv(self):
+        # 続き写真で読んだ行（story 付き）: CV の逆向き・多い回転数で書き換えず、印と「たぶん」だけ
+        ev = [{"t": 2.0, "type": "Turn", "by": "follower", "rotations": 2,
+               "spin": {"runs": [{"dir": "right", "turns": 2.0}], "from": 1.2, "to": 2.6}}]
+
+        def run(**extra):
+            m = mv(0.9, "reverse_cbl", confidence=0.8, turn={"by": "follower", "direction": "left", "rotations": 0.5}, **extra)
+            res = {"routine": {"moves": [m, mv(3.5, "basic"), mv(6.1, "basic")]}}
+            normalize(res, {"beatGrid": None, "events": ev, "countEstimate": {"status": "ok", "count1Sec": 0.9, "period8Sec": 2.6}}, duration=9)
+            return res["routine"]["moves"][0]
+
+        old, new = run(), run(story={"leader": "右側へ通す"})
+        self.assertEqual(old["turn"]["direction"], "right")   # 従来の行は今までどおり
+        self.assertEqual((new["turn"]["direction"], new["turn"]["rotations"]), ("left", 0.5))
+        self.assertEqual((new["move"], new["turn"]["cvDirection"]), ("reverse_cbl", "right"))
+        self.assertTrue(new["name"].endswith("?"))
+        self.assertAlmostEqual(new["start"], 0.9, delta=0.01)
+
+    def test_flow_rows_keep_their_names_and_are_checked_by_body_turns(self):
+        # 流れで読んだ行: 技名は読んだまま（半回転を「＋インサイドターン」にしない）。向きは全コマの体の向き（danceTurns）で男女別に確かめる
+        def run(turns):
+            m = mv(0.9, "reverse_cbl", name="逆CBL＋男レフトターン", confidence=0.8, story={"leader": "右側へ通す"},
+                   turn={"by": "follower", "direction": "left", "rotations": 0.5}, leaderTurn={"direction": "left", "rotations": 1.5})
+            res = {"routine": {"moves": [m, mv(3.5, "basic", story={"leader": "a"}), mv(6.1, "basic", story={"leader": "a"})]}}
+            normalize(res, {"beatGrid": None, "danceTurns": turns, "countEstimate": {"status": "ok", "count1Sec": 0.9, "period8Sec": 2.6}}, duration=9)
+            return res["routine"]["moves"][0]
+
+        man = {"by": "leader", "t0": 2.0, "t1": 3.2, "turns": 1.5}
+        # 前の技の右回りの終わりが少し入っていても、左の半回転が測れていれば印は付かない
+        ok = run([{"by": "follower", "t0": 0.0, "t1": 0.8, "turns": -0.8}, {"by": "follower", "t0": 1.2, "t1": 2.0, "turns": 0.5}, man])
+        self.assertEqual(ok["name"], "逆CBL＋男レフトターン")
+        self.assertNotIn("cvDirection", ok["turn"])
+        # 体は右へしか回っていない: 書き換えず、印と「たぶん」
+        ng = run([{"by": "follower", "t0": 1.2, "t1": 2.0, "turns": -0.9}, man])
+        self.assertEqual((ng["turn"]["direction"], ng["turn"]["cvDirection"]), ("left", "right"))
+        # 男の向きも同じように確かめる
+        ng = run([{"by": "follower", "t0": 1.2, "t1": 2.0, "turns": 0.5}, dict(man, turns=-1.5)])
+        self.assertEqual(ng["leaderTurn"]["cvDirection"], "right")
+
+    def test_start_and_end_come_from_the_measured_path(self):
+        import normalize_routine as nr
+        # 2 人は 0〜2 秒は向かい合う（男が画面の左）、2〜3 秒に入れ替わり、その後は女が前で同じ向き（男の方が画面の右）
+        n = 61
+        ts = [k / 10 for k in range(n)]
+        man = {"x": [-0.4 if t < 2.5 else 0.4 for t in ts], "z": [0.0] * n, "yaw": [90 if t < 2.5 else -90 for t in ts]}
+        wom = {"x": [0.4 if t < 2.5 else -0.4 for t in ts], "z": [0.0] * n, "yaw": [-90] * n}
+        summary = {"dancePath": [{"t0": 0.0, "dt": 0.1, "leader": man, "follower": wom}]}
+        rows = lambda **x: {"routine": {"grid": {"unitSec": 2.6}, "moves": [dict(start=0.8, move="cbl", **x), dict(start=3.4, move="shadow", **x)]}}  # noqa: E731
+        a, b = nr.apply_path(rows(story={"leader": "a"}), summary)["routine"]["moves"]
+        self.assertEqual(a["facing"], {"start": "face", "end": "shadow_f"})
+        self.assertEqual((a["sides"]["followerStart"], a["sides"]["followerEnd"]), ("right", "left"))
+        self.assertEqual(b["facing"], {"start": "shadow_f", "end": "shadow_f"})
+        # 回っている途中は並び方を書かない。文の無い行（今までのレポート）と、測定の無いときは何もしない
+        spin = dict(summary["dancePath"][0], follower=dict(wom, yaw=[round(60 * k) for k in range(n)]))
+        self.assertIsNone(nr.apply_path(rows(story={"leader": "a"}), {"dancePath": [spin]})["routine"]["moves"][0]["facing"]["start"])
+        self.assertNotIn("facing", nr.apply_path(rows(), summary)["routine"]["moves"][0])
+        self.assertNotIn("facing", nr.apply_path(rows(story={"leader": "a"}), {})["routine"]["moves"][0])
+
     def test_silent_manual_phase_without_swaps_uses_modulo_period(self):
         moves = [mv(round(k * 2.4, 2), "basic") for k in range(12)]
         res = {"routine": {"moves": moves}}

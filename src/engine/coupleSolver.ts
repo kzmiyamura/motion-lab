@@ -6,7 +6,7 @@ import {
   TORSO_R, HAND_R, FOREARM_R, UPARM_R,
 } from './rigDims';
 import {
-  type Guide, type PairGuide, type Hold, buildGuide, buildPair, buildHolds, sampleAt, at, segAt,
+  type Guide, type PairGuide, type Hold, type Sample, buildGuide, buildPair, buildHolds, sampleAt, at, segAt,
   damp, clamp, wrapPi, PAIR_MIN, PAIR_MAX, ARM_REACH, HOLD_LAG,
 } from './coupleGuide';
 import { type Capsule, bodyCapsules, segSegDist, CLOSED_BACK_ALLOW, shoulderExcess } from './rigMetrics';
@@ -463,6 +463,8 @@ export class CoupleSolver {
   readonly armSegs: ArmSegment[] | undefined;
   readonly keyPose: boolean;
   readonly scripted: boolean;
+  /** 動画から作った譜面（engine/scoreClip.ts）。腕は scoreArms が受け持つ */
+  readonly score: boolean;
   readonly pair: PairGuide;
   readonly dumpWindow: number | [number, number] | null;
   readonly armCur = { current: 0 };
@@ -488,7 +490,8 @@ export class CoupleSolver {
     // 腕・足首の生観測を追いかけない = ノイズ由来の絡まり・貫通が原理的に出ない
     this.keyPose = opts.keyPose ?? true;
     // 手描きクリップ（scriptedClip.ts 産）は関節データ自体が振付の正解
-    this.scripted = clip.armTimeline?.source === 'scripted';
+    this.score = clip.armTimeline?.source === 'score';
+    this.scripted = this.score || clip.armTimeline?.source === 'scripted';
     this.pair = buildPair(clip, pids[0], pids[1]);
     this.dumpWindow = opts.dumpWindow ?? null;
   }
@@ -641,6 +644,83 @@ export class CoupleSolver {
     return armPenetration(rig, d, k, bodies, backAllow, contact);
   }
 
+  /** 譜面の腕の状態: 鈍らせた手首と肘（ワールド）、つないだ手へ寄せている度合い */
+  private readonly sArm = [0, 1].map(() => [0, 1].map(() => ({
+    on: false, w: new THREE.Vector3(), e: new THREE.Vector3(), join: 0, mate: -1, sh: new THREE.Vector3(),
+  })));
+
+  /**
+   * 譜面のクリップの腕。手首と肘の場所は動画から決めてある（dance_score.py）ので、そこへ運ぶだけ。
+   * つないだ手（同時に 2 組まで）は両方の腕が同じ 1 点を解く。体に刺さる所と、腕が届かない所だけ直す
+   */
+  private scoreArms(
+    rigs: [Rig, Rig], smp: Sample[], dt: number, bodies: Capsule[][], seg: ArmSegment | null,
+  ): (0 | 1 | null)[] {
+    const mate = [[-1, -1], [-1, -1]], rest = [[false, false], [false, false]];
+    for (const l of seg?.links ?? []) {
+      const a = l.leader === 'R' ? 1 : 0, b = l.follower === 'R' ? 1 : 0;
+      mate[0][a] = b; mate[1][b] = a;
+    }
+    for (const q of seg?.touch ?? []) rest[q[0] === 'm' ? 0 : 1][q[1] === 'R' ? 1 : 0] = true;
+    for (let d = 0; d < 2; d++) {
+      for (let k = 0; k < 2; k++) {
+        const s = this.sArm[d][k], g = this.guides[d], rig = rigs[d], sm = smp[d];
+        tmp.v.set(at(sm, g.wri[k].x), at(sm, g.wri[k].y), at(sm, g.wri[k].z));
+        tmp.v2.set(at(sm, g.elb[k].x), at(sm, g.elb[k].y), at(sm, g.elb[k].z));
+        rig.root.localToWorld(tmp.v); rig.root.localToWorld(tmp.v2);
+        if (s.on) { s.w.lerp(tmp.v, ease(0.5, dt)); s.e.lerp(tmp.v2, ease(0.5, dt)); }
+        else { s.w.copy(tmp.v); s.e.copy(tmp.v2); s.on = true; }
+        if (s.mate !== mate[d][k]) { s.mate = mate[d][k]; s.join = 0; }
+        s.join = s.mate < 0 ? 0 : Math.min(1, s.join + Math.max(0, dt) / 0.12);   // つなぎ始めは 0.12 秒かけて寄せる
+        // 手が肩より上がるぶんだけ肩も上がる（肩甲上腕リズム）
+        rig.spine.worldToLocal(tmp.v.copy(s.w));
+        const raise = clamp((tmp.v.y - SHO_DY) / 0.35, 0, 1) * 0.055;
+        rig.shldr[k].position.set(SIDE_SIGN[k] * (SHO_DX + raise * 0.35), SHO_DY + raise, 0);
+      }
+    }
+    rigs[0].root.updateMatrixWorld(true);
+    rigs[1].root.updateMatrixWorld(true);
+    const reach = (d: number, k: number, p: THREE.Vector3) => {       // 肩から腕の長さの内側へ
+      rigs[d].shldr[k].getWorldPosition(tmp.sh);
+      const len = tmp.ca.subVectors(p, tmp.sh).length();
+      if (len > ARM_REACH) p.copy(tmp.sh).addScaledVector(tmp.ca, ARM_REACH / len);
+    };
+    const solve = (d: number, k: number, p: THREE.Vector3) => {
+      const rig = rigs[d], s = this.sArm[d][k], sh = rig.shldr[k].position;
+      rig.spine.worldToLocal(tmp.v.copy(p));
+      rig.spine.worldToLocal(tmp.pl.copy(s.e)).sub(sh);                // 肘の出る向き = 写真の肘
+      this.springs[d][k].layer = 'score';
+      this.solveArm(rig, d, k, bodies, tmp.v.x - sh.x, tmp.v.y - sh.y, tmp.v.z - sh.z, tmp.pl, dt, rest[d][k]);
+    };
+    for (let a = 0; a < 2; a++) {
+      const b = mate[0][a];
+      if (b < 0) continue;
+      const A = this.sArm[0][a], B = this.sArm[1][b];
+      tmp.hold.addVectors(A.w, B.w).multiplyScalar(0.5);
+      for (let it = 0; it < 4; it++) {
+        for (const c of bodies) pushOutOfBody(tmp.hold, c, HAND_R);
+        reach(0, a, tmp.hold); reach(1, b, tmp.hold);
+      }
+      const j = Math.min(A.join, B.join);
+      solve(0, a, cv.pa.copy(A.w).lerp(tmp.hold, j));
+      solve(1, b, cv.pa.copy(B.w).lerp(tmp.hold, j));
+    }
+    for (let d = 0; d < 2; d++) {
+      for (let k = 0; k < 2; k++) {
+        if (mate[d][k] >= 0) continue;
+        cv.pa.copy(this.sArm[d][k].w);
+        for (let it = 0; it < 2; it++) {
+          pushOutOfBody(cv.pa, bodies[1 - d], rest[d][k] ? HAND_R - CLOSED_BACK_ALLOW - MARGIN : HAND_R);
+          pushOutOfBody(cv.pa, bodies[d], HAND_R);
+          reach(d, k, cv.pa);
+        }
+        solve(d, k, cv.pa);
+      }
+    }
+    const first = mate[0].findIndex((m) => m >= 0);
+    return first < 0 ? [null, null] : [first as 0 | 1, mate[0][first] as 0 | 1];
+  }
+
   step(rigs: [Rig, Rig], t: number, dt: number) {
     const {
       guides, clip, holds, armSegs, keyPose, scripted, armCur, liftCur, pair, pairCur,
@@ -703,14 +783,16 @@ export class CoupleSolver {
       if (!s.inRange) continue;
 
       const hipY = at(s, g.hipY);
-      rig.root.position.x = follow(rig.root.position.x, tx[d], 0.35, dt);
-      rig.root.position.z = follow(rig.root.position.z, tz[d], 0.35, dt);
+      // 譜面のクリップは作るときに滑らかにしてある。ここで鈍らせると体だけ遅れて、踏んだ足が床を滑る
+      const lag = (k: number) => (this.score ? 0.9999 : k);
+      rig.root.position.x = follow(rig.root.position.x, tx[d], lag(0.35), dt);
+      rig.root.position.z = follow(rig.root.position.z, tz[d], lag(0.35), dt);
       // 向きは最短の回り方で追う。ガイドのヨーは連続ターンで一周が消えないよう unwrap して
       // あるので、CBL を2回すると末尾が先頭より +360° になる。素直に追うとループの
       // 継ぎ目で2人が一回転して戻っていた（2026-10-03 発見）
-      rig.root.rotation.y += wrapPi(at(s, g.yaw) - rig.root.rotation.y) * ease(0.4, dt);
+      rig.root.rotation.y += wrapPi(at(s, g.yaw) - rig.root.rotation.y) * ease(lag(0.4), dt);
       // 腰の高さも実データ。沈み込み（膝の使い方）が動画そのままに出る
-      rig.hips.position.y = follow(rig.hips.position.y, hipY, 0.3, dt);
+      rig.hips.position.y = follow(rig.hips.position.y, hipY, lag(0.3), dt);
 
       // ── 上体のねじれ: 肩ラインと腰ラインの差（実観測）。サルサの見た目の芯なので、
       // 観測が無いフレームだけ 0（＝腰と同じ向き）へ戻す
@@ -779,6 +861,12 @@ export class CoupleSolver {
     // 2人の体（胴・骨盤・首・頭・スカート）。腕は体を動かさないので、このフレームはこれで固定
     const bodies = [bodyCapsules(rigs[0], 0), bodyCapsules(rigs[1], 1)];
     const torsoOf = (d: number) => bodies[d][0];   // bodyCapsules の先頭は胴
+    if (this.score) {
+      const linkedS = this.scoreArms(rigs, smp, dt, bodies, seg);
+      measureArms(rigs, linkedS, dt);
+      this.out = { linked: linkedS, closedL: -1, closedF: -1, bsHand: -1, passing: false, turner: -1, lift: 0 };
+      return;
+    }
 
     // ── レイヤー3: 接続。つないだ手は2人で共有する1点へ運ぶ。
     // 目標生成は armTimeline（オフライン確定済みの台本）を再生する。旧クリップのみ

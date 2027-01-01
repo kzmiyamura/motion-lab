@@ -4,7 +4,9 @@ import * as THREE from 'three';
 import { MocapFigure, type MotionClip } from './MocapFigure';
 import { buildScriptedCBL, buildScriptedBasic } from '../engine/scriptedClip';
 import { composeRoutine } from '../engine/routineClip';
-import { ROUTINE_EVENT, takePendingRoutine } from '../engine/routineBus';
+import { ROUTINE_EVENT, takePendingRoutine, type ScorePlay } from '../engine/routineBus';
+import { scoreClip } from '../engine/scoreClip';
+import { StageVideo } from './StageVideo';
 import { CoupleFigure } from './CoupleFigure';
 import { detectFace, loadFaces, saveFaces, EMPTY_FACES, type FaceSlots } from '../engine/faceAvatar';
 import { SAMPLE_AVATARS } from './AvatarHeads';
@@ -73,6 +75,9 @@ type Playhead = {
   clipDuration: number;
   clipSpeed: number;   // スロー再生（1 = 等速）
   onClipTime: (t: number) => void;
+  /** 並べて再生している元の動画と、譜面の頭の時刻（動画の秒） */
+  video: HTMLVideoElement | null;
+  videoFrom: number;
 };
 
 const damp = (cur: number, target: number, k: number) => cur + (target - cur) * k;
@@ -208,7 +213,19 @@ function Choreographer({ phRef }: { phRef: RefObject<Playhead> }) {
 
     // mocap / hybrid はクリップ時刻を実時間で流すだけ（拍で技を送る必要がない）
     if (ph.mode === 'mocap' || ph.mode === 'hybrid') {
+      const v = ph.video;
+      if (v && v.readyState < 2) return;                    // 元の動画の読み込み待ち。3D だけ先に行かない
       ph.clipTime += delta * ph.clipSpeed;
+      if (v) {                                              // 元の動画と並べているときは、動画の時刻に合わせる
+        const off = v.currentTime - ph.videoFrom - ph.clipTime;
+        ph.clipTime += Math.abs(off) > 0.25 ? off : off * 0.15;
+        if (v.ended || ph.clipTime > ph.clipDuration || ph.clipTime < -0.3) {
+          ph.clipTime = 0; v.currentTime = ph.videoFrom;
+          if (v.paused) void v.play().catch(() => {});
+        }
+        ph.onClipTime(Math.max(0, ph.clipTime));
+        return;
+      }
       if (ph.clipDuration > 0 && ph.clipTime > ph.clipDuration) ph.clipTime = 0;
       ph.onClipTime(ph.clipTime);
       return;
@@ -248,6 +265,7 @@ export const VIEW_PRESETS: Record<string, View> = {
   背面: { az: Math.PI, el: 0.13, dist: 4.3 },
 };
 const TARGET = new THREE.Vector3(0, 0.95, 0);
+const SIDE_ASPECT = 0.52;      // この縦横比（横 ÷ 縦）より細い枠では、横の広さが変わらないように引く
 export const EL_MIN = -0.2, EL_MAX = 1.45, DIST_MIN = 1.8, DIST_MAX = 9;
 
 /**
@@ -256,12 +274,16 @@ export const EL_MIN = -0.2, EL_MAX = 1.45, DIST_MIN = 1.8, DIST_MAX = 9;
  * プリセット切り替えやドラッグが飛ばずに繋がるようにしている。
  */
 function CameraRig({
-  viewRef, autoRef,
+  viewRef, autoRef, centerRef,
 }: {
   viewRef: RefObject<View>;
   autoRef: RefObject<boolean>;
+  /** 2 人の真ん中（床の x, z）。動画どおりに動く 2 人を、動画のカメラと同じように追う */
+  centerRef: RefObject<(() => [number, number]) | null>;
 }) {
+  const aim = useRef(TARGET.clone());
   const cam = useThree((s) => s.camera);
+  const size = useThree((s) => s.size);
   const cur = useRef<View>({ ...VIEW_PRESETS.正面 });
   useFrame((_, delta) => {
     const want = viewRef.current;
@@ -275,14 +297,19 @@ function CameraRig({
     cur.current.el += (want.el - cur.current.el) * k;
     cur.current.dist += (want.dist - cur.current.dist) * k;
 
-    const { az, el, dist } = cur.current;
+    const [cx, cz] = centerRef.current?.() ?? [TARGET.x, TARGET.z];
+    aim.current.x += (cx - aim.current.x) * Math.min(1, delta * 4);
+    aim.current.z += (cz - aim.current.z) * Math.min(1, delta * 4);
+    // 動画と並べた細い枠では、2 人が広げた腕まで入る所まで引く
+    const fit = centerRef.current ? Math.max(1, (SIDE_ASPECT * size.height) / Math.max(1, size.width)) : 1;
+    const { az, el } = cur.current, dist = cur.current.dist * fit, at = aim.current;
     const ce = Math.cos(el);
     cam.position.set(
-      TARGET.x + Math.sin(az) * ce * dist,
-      TARGET.y + Math.sin(el) * dist,
-      TARGET.z + Math.cos(az) * ce * dist,
+      at.x + Math.sin(az) * ce * dist,
+      at.y + Math.sin(el) * dist,
+      at.z + Math.cos(az) * ce * dist,
     );
-    cam.lookAt(TARGET);
+    cam.lookAt(at);
   });
   return null;
 }
@@ -298,8 +325,11 @@ export function SalsaStage3D() {
     playing: false, bpm: 170, beat: 0, cycle: -1, mode: 'random',
     current: 'basic', rotations: 1, moveStartBeat: 0, queue: [],
     onMove: () => {},
-    clipTime: 0, clipDuration: 0, clipSpeed: 1, onClipTime: () => {},
+    clipTime: 0, clipDuration: 0, clipSpeed: 1, onClipTime: () => {}, video: null, videoFrom: 0,
   });
+  /** 動画から作った譜面を再生中なら、その中身（元の動画・技の行） */
+  const [play, setPlay] = useState<ScorePlay | null>(null);
+  const centerRef = useRef<(() => [number, number]) | null>(null);
   const [playing, setPlaying] = useState(false);
   const [bpm, setBpm] = useState(170);
   const [nowLabel, setNowLabel] = useState('—');
@@ -351,19 +381,23 @@ export function SalsaStage3D() {
 
   // ── クリップの見返し: スロー再生・コマ送り・シーク
   const [speed, setSpeed] = useState(1);
-  const onSpeed = (v: number) => { setSpeed(v); phRef.current.clipSpeed = v; };
+  const onSpeed = (v: number) => {
+    setSpeed(v); phRef.current.clipSpeed = v;
+    if (phRef.current.video) phRef.current.video.playbackRate = v;
+  };
 
   const seek = (t: number) => {
     const ph = phRef.current;
     const v = Math.min(ph.clipDuration || 0, Math.max(0, t));
     ph.clipTime = v; clipTimeRef.current = v; setClipT(v);
+    if (ph.video) ph.video.currentTime = ph.videoFrom + v;
   };
   // 計測用（一時）: コンソールからクリップ時刻を直接動かすフック（__armDump と対で使う）
   (globalThis as unknown as { __clipSeek?: (t: number) => void }).__clipSeek = seek;
   /** コマ送り。止めてから1フレームぶん進める/戻す */
   const stepFrame = (dir: number) => {
     const ph = phRef.current;
-    if (ph.playing) { ph.playing = false; setPlaying(false); }
+    if (ph.playing) { ph.playing = false; setPlaying(false); ph.video?.pause(); }
     seek(ph.clipTime + dir / (clip?.fps || 30));
   };
 
@@ -383,7 +417,7 @@ export function SalsaStage3D() {
   };
 
   phRef.current.onMove = useCallback((m: MoveKind, rot: number) => {
-    setNowLabel(MOVE_LABEL[m] + (rot >= 2 ? ` ×${rot}` : ''));
+    setNowLabel(MOVE_LABEL[m] + (rot >= 2 ? `${rot}回転` : ''));
   }, []);
 
   // クリップ時刻は毎フレーム更新されるので ref に直接書き、React state は表示用に間引く
@@ -400,7 +434,7 @@ export function SalsaStage3D() {
     const name = ev.type === 'CBL' ? 'クロスボディリード'
       : ev.type === 'Turn' ? `ターン（${ev.by === 'follower' ? 'フォロワー' : 'リーダー'}）`
       : ev.type;
-    setNowLabel(name + (ev.rotations && ev.rotations >= 2 ? ` ×${ev.rotations}` : ''));
+    setNowLabel(name + (ev.rotations && ev.rotations >= 2 ? ` ${ev.rotations}回転` : ''));
   }, [clipMode, clip, clipT]);
 
   const fetchClipList = useCallback(async (): Promise<ClipInfo[]> => {
@@ -433,6 +467,7 @@ export function SalsaStage3D() {
 
   const loadClip = async (mode: 'mocap' | 'hybrid', idOverride?: string) => {
     setClipErr(null);
+    closePlay();
     if (!HOME_SERVER_URL) {
       setClipErr('VITE_HOME_SERVER_URL が未設定です（クリップはホームサーバーから配信されます）');
       return;
@@ -475,6 +510,7 @@ export function SalsaStage3D() {
     kind === 'basic' ? buildScriptedBasic(timing, cl) : buildScriptedCBL(timing, cl);
 
   const loadScriptedMove = (kind: 'basic' | 'cbl', timing: 'on1' | 'on2', label: string) => {
+    closePlay();
     scriptedRef.current = { build: (cl) => buildScripted(kind, timing, cl) };
     setRoutineInfo(null);
     loadScripted(() => buildScripted(kind, timing, closed), label);
@@ -492,6 +528,25 @@ export function SalsaStage3D() {
     clipTimeRef.current = at;
     phRef.current.clipTime = at;
   };
+
+  /** 動画から作った譜面の再生をやめる（元の動画を片付けて、カメラを真ん中に戻す） */
+  const closePlay = () => { setPlay(null); centerRef.current = null; phRef.current.video = null; };
+  /** 動画から作った譜面を、元の動画と並べて再生する */
+  const loadScore = (p: ScorePlay, title: string) => {
+    const c = scoreClip(p.score, p.rows), fps = c.fps, a = p.score.leader, b = p.score.follower;
+    phRef.current.videoFrom = p.score.from;
+    centerRef.current = () => {
+      const i = Math.min(a.x.length - 1, Math.max(0, Math.round(clipTimeRef.current * fps)));
+      return [(a.x[i] + b.x[i]) / 2, (a.z[i] + b.z[i]) / 2];
+    };
+    scriptedRef.current = null;
+    setPlay(p);
+    setRoutineInfo(`動画から作った動き: ${title}`);
+    loadScripted(() => c, title);
+    if (p.at) seek(p.at - p.score.from);
+  };
+  const loadScoreRef = useRef(loadScore);
+  loadScoreRef.current = loadScore;
 
   const loadScripted = (build: () => MotionClip, label: string) => {
     const c = build();
@@ -512,13 +567,18 @@ export function SalsaStage3D() {
   // タブが閉じていた場合はマウント時に、開いていた場合はイベントで受け取る
   const closedRef = useRef(closed);
   closedRef.current = closed;
+  const closePlayRef = useRef(closePlay);
+  closePlayRef.current = closePlay;
   const loadScriptedRef = useRef(loadScripted);
   loadScriptedRef.current = loadScripted;
   useEffect(() => {
     const consume = () => {
       const p = takePendingRoutine();
       if (!p) return;
+      if (p.play) { loadScoreRef.current(p.play, p.title); return; }
       const routine = p.routine;
+      if (!routine) return;
+      closePlayRef.current();
       const { coverage } = composeRoutine(routine, closedRef.current);
       const total = coverage.reduce((a, c) => a + c.beats, 0);
       const exact = coverage.filter((c) => c.kind === 'exact').reduce((a, c) => a + c.beats, 0);
@@ -583,6 +643,7 @@ export function SalsaStage3D() {
 
   const start = (mode: 'random' | 'replay', queue: { move: MoveKind; rotations: number }[]) => {
     const ph = phRef.current;
+    closePlay();
     ph.mode = mode; ph.queue = queue; ph.beat = 0; ph.cycle = -1;
     ph.current = 'basic'; ph.rotations = 1; ph.moveStartBeat = 0;
     ph.playing = true; setPlaying(true); setClipMode('off');
@@ -591,6 +652,7 @@ export function SalsaStage3D() {
   const toggle = () => {
     const ph = phRef.current;
     ph.playing = !ph.playing; setPlaying(ph.playing);
+    if (ph.video) { if (ph.playing) void ph.video.play().catch(() => {}); else ph.video.pause(); }
     if (ph.playing && ph.mode !== 'mocap' && ph.mode !== 'hybrid' && ph.cycle === -1) { ph.mode = 'random'; }
   };
   const replaySample = () => {
@@ -601,8 +663,50 @@ export function SalsaStage3D() {
   };
   const onBpm = (v: number) => { setBpm(v); phRef.current.bpm = v; };
 
+  // 見返し用: 速い動きは等速だと追えないので、スロー・コマ送り・シークを出す
+  const seekBar = clipMode !== 'off' && clip && (
+      <div className={styles.bar}>
+        <button className={styles.btn} onClick={() => stepFrame(-1)}>⏮ コマ戻し</button>
+        <button className={styles.btn} onClick={() => stepFrame(1)}>コマ送り ⏭</button>
+        <label className={styles.clipSel}>
+          ⏱
+          <select value={speed} onChange={(e) => onSpeed(Number(e.target.value))}>
+            <option value={1}>等速</option>
+            <option value={0.5}>0.5倍</option>
+            <option value={0.25}>0.25倍</option>
+            <option value={0.1}>0.1倍</option>
+          </select>
+        </label>
+        <label className={styles.seek}>
+          <input
+            type="range"
+            min={0}
+            max={clip.duration}
+            step={0.01}
+            value={Math.min(clipT, clip.duration)}
+            onChange={(e) => seek(Number(e.target.value))}
+          />
+          <b>{clipT.toFixed(2)}s</b>
+        </label>
+      </div>
+  );
+
   return (
     <div className={styles.wrap}>
+      <div className={play?.videoUrl ? styles.pair : undefined}>
+      {play?.videoUrl && (
+        <StageVideo
+          src={play.videoUrl}
+          onReady={(v) => {
+            const ph = phRef.current;
+            ph.video = v;
+            if (!v) return;
+            v.playbackRate = ph.clipSpeed;
+            v.currentTime = ph.videoFrom + ph.clipTime;
+            if (ph.playing) void v.play().catch(() => {});
+          }}
+        />
+      )}
       <div
         ref={stageRef}
         className={styles.stage}
@@ -651,7 +755,7 @@ export function SalsaStage3D() {
             </>
           )}
           <Choreographer phRef={phRef} />
-          <CameraRig viewRef={viewRef} autoRef={autoOrbitRef} />
+          <CameraRig viewRef={viewRef} autoRef={autoOrbitRef} centerRef={centerRef} />
         </Canvas>
 
         <div className={styles.overlay}>
@@ -666,11 +770,27 @@ export function SalsaStage3D() {
           )}
         </div>
       </div>
+      </div>
+      {play && play.rows.length > 0 && (
+        <div className={styles.moves}>
+          {play.rows.map((r, i) => {
+            const at = r.start - play.score.from, next = play.rows[i + 1];
+            const on = clipT >= at - 0.05 && (!next || clipT < next.start - play.score.from - 0.05);
+            return (
+              <button key={i} className={`${styles.moveBtn} ${on ? styles.moveOn : ''}`} onClick={() => seek(at)}>
+                <i>{i + 1}</i>{r.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
+      {play && seekBar}
       <div className={styles.bar}>
         <button className={`${styles.btn} ${styles.primary}`} onClick={toggle}>
           {playing ? '⏸ 停止' : '▶ 再生'}
         </button>
+        {!play && (<>
         <button className={styles.btn} onClick={replaySample}>📼 解析サンプルを再現</button>
         <button
           className={`${styles.btn} ${clipMode === 'hybrid' ? styles.primary : ''}`}
@@ -717,6 +837,7 @@ export function SalsaStage3D() {
             </select>
           </label>
         )}
+        </>)}
         <button
           className={`${styles.btn} ${autoOrbit ? styles.primary : ''}`}
           onClick={() => { const v = !autoOrbit; setAutoOrbit(v); autoOrbitRef.current = v; }}
@@ -734,10 +855,12 @@ export function SalsaStage3D() {
             </button>
           ))}
         </span>
+        {!play && (
         <label className={styles.tempo}>
           BPM <input type="range" min={130} max={200} value={bpm} onChange={e => onBpm(Number(e.target.value))} />
           <b>{bpm}</b>
         </label>
+        )}
         {/* 頭: 同梱サンプルから選ぶか、写真から作る（写真の処理も保存も端末内で完結） */}
         {(['leader', 'follower'] as const).map((slot) => (
           <span key={slot} className={styles.headSel}>
@@ -773,6 +896,7 @@ export function SalsaStage3D() {
             </label>
           </span>
         ))}
+        {!play && (<>
         {/* 色。既定だとリーダーの黒い靴が暗い背景に沈むので、その場で変えられるようにする */}
         <label className={styles.clipSel}>
           👞 リーダーの靴
@@ -792,40 +916,21 @@ export function SalsaStage3D() {
         >
           ↩ 色を既定に戻す
         </button>
+        </>)}
       </div>
 
-      {/* 見返し用: 速い動きは等速だと追えないので、スロー・コマ送り・シークを出す */}
-      {clipMode !== 'off' && clip && (
-        <div className={styles.bar}>
-          <button className={styles.btn} onClick={() => stepFrame(-1)}>⏮ コマ戻し</button>
-          <button className={styles.btn} onClick={() => stepFrame(1)}>コマ送り ⏭</button>
-          <label className={styles.clipSel}>
-            ⏱
-            <select value={speed} onChange={(e) => onSpeed(Number(e.target.value))}>
-              <option value={1}>等速</option>
-              <option value={0.5}>0.5倍</option>
-              <option value={0.25}>0.25倍</option>
-              <option value={0.1}>0.1倍</option>
-            </select>
-          </label>
-          <label className={styles.seek}>
-            <input
-              type="range"
-              min={0}
-              max={clip.duration}
-              step={0.01}
-              value={Math.min(clipT, clip.duration)}
-              onChange={(e) => seek(Number(e.target.value))}
-            />
-            <b>{clipT.toFixed(2)}s</b>
-          </label>
-        </div>
-      )}
+      {!play && seekBar}
 
       {routineInfo && <p className={styles.note}>🧍 {routineInfo}</p>}
       {clipErr && <p className={styles.note}>モーションの読み込みに失敗しました: {clipErr}</p>}
       {faceErr && <p className={styles.note}>顔の読み込みに失敗しました: {faceErr}</p>}
 
+      {play ? (
+        <p className={styles.note}>
+          動画の 2 人の<b>立ち位置・体の向き・踏んだ足・つないだ手</b>を読み取って、そのまま 3D にしています。
+          3D の絵は<b>ドラッグで回り込めます</b>。技の名前を押すとその技から始まります。
+        </p>
+      ) : (
       <p className={styles.note}>
         <b>🎥 動画のモーションで踊る</b> は、動画から復元したモーションを<b>固定長のリグ</b>で再生します
         （YOLOのbboxで1人ずつ切り出し → MediaPipe の world landmarks → 弱透視で2人を空間に配置）。
@@ -848,6 +953,7 @@ export function SalsaStage3D() {
         薄いボーンは補間、描かれないボーンは観測なしです。
         ▶ 再生 / 📼 は技イベントだけ動画由来の手続きアニメ（B方式）です。
       </p>
+      )}
     </div>
   );
 }

@@ -13,9 +13,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 import numpy as np  # noqa: E402
 
+import pair_sides
 from make_move_frames import (  # noqa: E402
     CROP_ASPECT, DEFAULT_BEAT_SEC, MAX_SPAN_SEC, MIN_SPAN_SEC, TILE_H, TILE_W, beat_interval, count_of, crop_box,
-    expand_to_aspect, frame_times, labeled_frames, move_windows, pair_bounds, pair_pids, pick_frames, render_tile,
+    expand_to_aspect, frame_times, labeled_frames, spins_at, move_windows, pair_bounds, pair_pids, pick_frames, render_tile,
     strip_of,
 )
 
@@ -212,6 +213,32 @@ class KeyMomentTest(unittest.TestCase):
         self.assertIn("女が左へ戻る", labels)
         self.assertEqual(labels[0], "スタート（女は左）")
         self.assertEqual(labels[-1], "終わり（女は左）")
+
+    def test_flow_rows_use_the_same_movement_as_the_3d(self):
+        # 流れで読んだ行: 立ち位置・入れ替わり・だれがどちらへ回っているかを、3D の人形と同じ動き（dancePath / danceTurns）から書く。
+        # 116859cb の技 9 は計測の取り違えで「スタート（女は左）」と出ていた（写真では右）
+        n = 30
+        path = [{"t0": 0.0, "dt": 0.1, "leader": {"x": [0.0] * n}, "follower": {"x": [0.5] * 10 + [0.05] * 3 + [-0.5] * 17}}]
+        series = pair_sides.path_series(path)
+        runs = pair_sides.settled_runs(series)
+        crosses = pair_sides.crossings(runs)
+        turns = [{"by": "follower", "t0": 0.8, "t1": 1.4, "turns": 0.5},      # 通りながらの半回転
+                 {"by": "leader", "t0": 1.8, "t1": 2.4, "turns": -1.0}, {"by": "follower", "t0": 1.9, "t1": 2.6, "turns": 1.0}]
+        frames = labeled_frames({"move": "cbl", "counts": 8}, 0.0, 2.9, self.BEAT, series, crosses, [], turns)
+        labels = [f[2] for f in frames]
+        self.assertEqual(labels[0], "スタート（女は右）")
+        self.assertEqual(labels[-1], "終わり（女は左）")
+        self.assertIn("女が左へ通る", labels)
+        self.assertIn("男 右・女 左回り中", labels)
+        self.assertNotIn("女 左回り中", labels)                               # 半回転だけのコマは「通る」に含める
+        self.assertEqual(spins_at(turns, runs, 2.0), [{"by": "follower", "dir": "left", "side": "left"}, {"by": "leader", "dir": "right", "side": "right"}])
+        self.assertEqual(spins_at(turns, runs, 0.3), [])
+        # オープンブレイクから入る行は、6 のあたりで 2 人が一番離れた瞬間を入れる
+        path[0]["leader"]["z"], path[0]["follower"]["z"] = [0.0] * n, [0.0] * n
+        path[0]["follower"]["x"][4] = 0.9
+        mv = {"move": "cbl", "counts": 8, "startCount": 5, "entryMove": "open_break"}
+        got = labeled_frames(mv, 0.0, 2.9, self.BEAT, series, crosses, [], turns, path)
+        self.assertIn((6, "オープンブレイク"), [(c, lab) for _, c, lab in got])
 
     def test_fills_with_count_labels_when_nothing_happens(self):
         frames = labeled_frames({"move": "cbl", "counts": 8}, 0.0, 2.6, self.BEAT, [], [], [])

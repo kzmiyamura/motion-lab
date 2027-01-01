@@ -72,6 +72,9 @@ export type ArmSegment = {
   turn?: { turner: 'leader' | 'follower'; rotations: number };
   passSide?: 'left' | 'right' | null;
   confidence?: 'observed' | 'inferred';
+  /** 譜面のクリップ（engine/scoreClip.ts）だけ: つないでいる手の組（0〜2 組）と、相手の体に置いた手（"mR>back"） */
+  links?: { leader: 'L' | 'R'; follower: 'L' | 'R' }[];
+  touch?: string[];
 };
 export type ArmTimeline = { version: number; source: string; segments: ArmSegment[] };
 

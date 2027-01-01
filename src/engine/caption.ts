@@ -16,7 +16,7 @@ import { fmtRotations, turnWord, type SheetRow } from './choreoSheet';
 export type SpiralInfo = {
   /** left = 反時計回り（上から見て左回り）、right = 時計回り */
   direction: 'left' | 'right';
-  /** 「男 左手で レフトターン ×1½」 */
+  /** 「男 左手で レフトターン1½回転」 */
   label: string;
   /** 画面のどこに置くか（回る人の上半身のあたり）。分からなければ center */
   side: 'left' | 'center' | 'right';
@@ -35,6 +35,8 @@ export type Caption = {
   faint: boolean;
   /** ターン中だけ: 渦巻き矢印 */
   spiral: SpiralInfo | null;
+  /** 2 人とも回っているときの、もう 1 人の渦巻き */
+  spiralOther?: SpiralInfo | null;
 };
 
 export const EMPTY_CAPTION: Caption = { headline: '', action: '', count: '', label: '', faint: false, spiral: null };
@@ -113,7 +115,7 @@ export function spiralInfo(row: Pick<SheetRow, 'diagram'> & { startCount?: numbe
   const dg = row.diagram;
   const turn = dg?.turn;
   if (!dg || !turn || !turn.direction) return null;
-  const rot = turn.rotations ? ` ×${fmtRotations(turn.rotations)}` : '';
+  const rot = turn.rotations ? `${fmtRotations(turn.rotations)}回転` : '';
   const word = turnWord(turn, dg.move);
   const first = offsetSec < sideSplitBeats(row.startCount ?? 1) * beatSec;
   const fSide = (first ? dg.followerStart : dg.followerEnd) ?? dg.followerStart ?? dg.followerEnd;
@@ -126,12 +128,20 @@ export function spiralInfo(row: Pick<SheetRow, 'diagram'> & { startCount?: numbe
   } else if (turn.by === 'both') {
     label = `2人とも${word}${rot}`;
   } else {
-    const hand = dg.hold ? `男 ${HAND_OF_HOLD[dg.hold]}手で ` : '';
+    const hand = dg.hold && !dg.handVaries ? `男 ${HAND_OF_HOLD[dg.hold]}手で ` : '';
     label = `${hand}${word}${rot}`;
     side = fSide ?? 'center';
   }
   if (turn.plain) label = turn.plain;
   return { direction: turn.direction, label, side };
+}
+
+/** コマに測った向きがあれば、渦巻きはそのコマで実際に回っている人に出す（1 行に 2 つ以上のターンがあっても、向きと人がずれない） */
+function measuredSpirals(f: FlipFrame): Pick<Caption, 'spiral' | 'spiralOther'> {
+  const [a = null, b = null] = (f.spin ?? []).map((s): SpiralInfo => ({
+    direction: s.dir, label: `${s.by === 'leader' ? '男' : '女'} ${s.dir === 'left' ? '左' : '右'}回り`, side: s.side ?? 'center',
+  }));
+  return b ? { spiral: a, spiralOther: b } : { spiral: a };
 }
 
 /** 渦巻き矢印の線（SVG の path。中心 (0,0)、半径 rMax まで）と矢じり。direction=left は反時計回りに外へ巻く */
@@ -178,9 +188,9 @@ export function flipCaption(
     headline: isHeadlineTime(spanStart, win.start, beatSec) ? row.title ?? row.name : '',
     action: shownAction(row, off, beatSec),
     count: row.countUnknown ? '' : frameCount(f),
-    label: keyLabel(frameLabel(f, capIdx, row.startPos)),
+    label: f.spin && TURN_LABEL.test(f.label ?? '') ? '' : keyLabel(frameLabel(f, capIdx, row.startPos)),   // 回る向きは渦巻きの字と同じなので重ねない
     faint: isUncertainRow(row),
-    spiral: inTurn ? spiralInfo(row, off, beatSec) : null,
+    ...(frames[cur].spin ? measuredSpirals(frames[cur]) : { spiral: inTurn ? spiralInfo(row, off, beatSec) : null }),
   };
 }
 
@@ -213,7 +223,7 @@ export function clipCaption(
     return {
       ...c, headline,
       action: shownAction(row, t - win.start, tl.beatSec),
-      spiral: inTurn ? spiralInfo(row, t - win.start, tl.beatSec) : null,
+      ...(src.frames[i]?.spin ? {} : { spiral: inTurn ? spiralInfo(row, t - win.start, tl.beatSec) : null }),
     };
   }
   const n = countAtTime(tl, t);

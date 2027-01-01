@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  buildClaudeArgs, buildRunnerPrompt, collectOutputs, countImageReads, effortForStep, listJudgeImages, listWorkdirFiles, mainEnv, modelForStep, needsReadAllImages, readSessionLog, removeWorkdir, stageFlatDir, stageJobDir,
+  buildClaudeArgs, buildRunnerPrompt, claudeEnv, flowSection, collectOutputs, countImageReads, effortForStep, listJudgeImages, listWorkdirFiles, mainEnv, modelForStep, needsReadAllImages, readSessionLog, removeWorkdir, stageFlatDir, stageJobDir,
 } from './claudeRunner.js';
 import { buildDigest, parseKeyframeName, writeDigest } from './digest.js';
 
@@ -35,8 +35,8 @@ test('buildClaudeArgs: main は safe-mode・strict-mcp・ツール限定つき',
   assert.ok(!a.includes('--dangerously-skip-permissions'));
 });
 
-test('buildClaudeArgs: anchor / turnJudge は Read だけ', () => {
-  for (const kind of ['anchor', 'turnJudge'] as const) {
+test('buildClaudeArgs: anchor / turnJudge / hands は Read だけ', () => {
+  for (const kind of ['anchor', 'turnJudge', 'hands'] as const) {
     const a = buildClaudeArgs(kind, '10');
     assert.equal(a[a.indexOf('--allowedTools') + 1], 'Read');
     assert.equal(a[a.indexOf('--tools') + 1], 'Read');
@@ -44,12 +44,13 @@ test('buildClaudeArgs: anchor / turnJudge は Read だけ', () => {
   }
 });
 
-test('modelForStep: 段階ごとの環境変数。未設定・空・変な文字は null', () => {
+test('modelForStep: 段階ごとの環境変数。未設定・空・変な文字は Opus 5.6', () => {
   const env = { CLAUDE_MODEL_MAIN: 'sonnet', CLAUDE_MODEL_ANCHOR: ' ', CLAUDE_MODEL_TURNJUDGE: 'opus & echo x' };
   assert.equal(modelForStep('main', env), 'sonnet');
-  assert.equal(modelForStep('anchor', env), null);
-  assert.equal(modelForStep('turnJudge', env), null);
-  assert.equal(modelForStep('main', {}), null);
+  assert.equal(modelForStep('anchor', env), 'claude-opus-5-6');
+  assert.equal(modelForStep('turnJudge', env), 'claude-opus-5-6');
+  assert.equal(modelForStep('main', {}), 'claude-opus-5-6');
+  assert.equal(modelForStep('hands', env), 'claude-opus-5-6');   // 手の読み取りは他の段の設定に引きずられない
   assert.equal(modelForStep('main', { CLAUDE_MODEL_MAIN: 'claude-opus-5-5[1m]' }), 'claude-opus-5-5[1m]');
 });
 
@@ -59,11 +60,18 @@ test('buildClaudeArgs: モデル指定があれば --model、無ければ付け�
   assert.ok(!buildClaudeArgs('anchor', '10', null).includes('--model'));
 });
 
-test('effortForStep: main だけ・正しい値だけ --effort になる（既定は付けない）', () => {
-  assert.equal(effortForStep('main', {}), null);
+test('claudeEnv: 別のセッションの印は渡さず、ログインとこちらの設定は残す', () => {
+  const out = claudeEnv({ PATH: 'p', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'x', CLAUDE_CODE_MESSAGING_TOKEN: 'x', CLAUDE_PID: '1', CLAUDE_EFFORT: 'low',
+    CLAUDE_CODE_OAUTH_TOKEN: 'keep', CLAUDE_MODEL_MAIN: 'm', CLAUDE_BIN: 'claude' });
+  assert.deepEqual(Object.keys(out).sort(), ['CLAUDE_BIN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_MODEL_MAIN', 'PATH']);
+});
+
+test('effortForStep: どの段も既定は max。段ごとの環境変数の正しい値だけ効く', () => {
+  for (const kind of ['main', 'anchor', 'turnJudge', 'hands'] as const) assert.equal(effortForStep(kind, {}), 'max');
   assert.equal(effortForStep('main', { CLAUDE_EFFORT_MAIN: ' Medium ' }), 'medium');
-  assert.equal(effortForStep('main', { CLAUDE_EFFORT_MAIN: 'turbo' }), null);
-  assert.equal(effortForStep('anchor', { CLAUDE_EFFORT_MAIN: 'low' }), null);
+  assert.equal(effortForStep('main', { CLAUDE_EFFORT_MAIN: 'turbo' }), 'max');
+  assert.equal(effortForStep('anchor', { CLAUDE_EFFORT_MAIN: 'low' }), 'max');
+  assert.equal(effortForStep('turnJudge', { CLAUDE_EFFORT_TURNJUDGE: 'high' }), 'high');
   const a = buildClaudeArgs('main', '30', null, 'low');
   assert.equal(a[a.indexOf('--effort') + 1], 'low');
   assert.ok(!buildClaudeArgs('main', '30', null, null).includes('--effort'));
@@ -80,6 +88,16 @@ test('needsReadAllImages: sonnet のときだけ', () => {
   assert.equal(needsReadAllImages('claude-sonnet-5-5'), true);
   assert.equal(needsReadAllImages('opus'), false);
   assert.equal(needsReadAllImages(null), false);
+});
+
+test('続き写真があるときだけ、読み方と story の指示が spec の前に入る', () => {
+  const info = { pythonBin: 'py', hasDigest: true, files: [] as string[] };
+  const p = buildRunnerPrompt('BASE', 'SPEC', { ...info, flow: flowSection(['flow_01.jpg', 'flow_02.jpg'], 'GUIDE') });
+  assert.ok(p.includes('2 枚（`flow_01.jpg` 〜 `flow_02.jpg`）'));
+  assert.ok(p.includes('GUIDE') && p.includes('`story`') && p.endsWith('SPEC'));
+  assert.ok(!buildRunnerPrompt('BASE', 'SPEC', info).includes('続き写真'));
+  assert.ok(flowSection(['flow_01.jpg'], 'GUIDE', [[0.46, 24.14]]).includes('踊りは 0.5〜24.1 秒。'));
+  assert.ok(!flowSection(['flow_01.jpg'], 'GUIDE').includes('踊りは '));
 });
 
 test('buildRunnerPrompt: readAllImages で全部読む指示と枚数・seen の注意が入る', () => {

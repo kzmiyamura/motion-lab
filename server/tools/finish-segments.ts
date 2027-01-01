@@ -3,7 +3,7 @@
  * （jobWorker は環境変数 SEGMENT_FINISH=1 のときだけ呼ぶ）。ここは単体実行用。
  *
  * Usage（server/ で）:
- *   npx tsx tools/finish-segments.ts --job <jobId> [--model sonnet] [--dry] [--max 6] [--min-conf 0.5] [--out <result の出力先>]
+ *   npx tsx tools/finish-segments.ts --job <jobId> [--model <既定は Opus 5.6>] [--dry] [--max 6] [--min-conf 0.5] [--out <result の出力先>]
  *   --dry … 窓だけ出す（claude は呼ばない）
  * 元の out/result.json は書き換えず、--out（既定 out/result.finish.json）にコピーして、そのコピーに適用する。
  * 保存先は MOTION_LAB_STORAGE（既定 server/storage）。窓ごとの結果とトークンを標準出力に出す。
@@ -13,6 +13,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
+import { READ_MODEL } from '../src/claudeRunner.js';
 import { findWeakWindows } from '../src/segmentFinish.js';
 import { writeHandLeadIn } from '../src/handLeadIn.js';
 
@@ -25,7 +26,7 @@ const PYTHON_BIN = process.env.PYTHON_BIN ?? 'python3';
 const args = process.argv.slice(2);
 const opt = (k: string, d?: string) => { const i = args.indexOf(`--${k}`); return i >= 0 && i + 1 < args.length ? args[i + 1] : d; };
 const jobId = opt('job');
-if (!jobId) { console.error('usage: tsx tools/finish-segments.ts --job <jobId> [--model sonnet] [--dry]'); process.exit(2); }
+if (!jobId) { console.error('usage: tsx tools/finish-segments.ts --job <jobId> [--model <名前>] [--dry]'); process.exit(2); }
 
 const outDir = path.join(STORAGE, 'analysis-jobs', jobId, 'out');
 const resultPath = path.join(outDir, 'result.json');
@@ -61,7 +62,7 @@ const tsx = path.join(SERVER_DIR, 'node_modules', '.bin', process.platform === '
 const tot = { out: 0, cacheW: 0, cacheR: 0, calls: 0 };
 wins.forEach((w, i) => {
   const r = spawnSync(tsx, [path.join(__dirname, 'reanalyze-segment.ts'), '--job', jobId, '--from', String(w.from), '--to', String(w.to),
-    '--model', opt('model', 'sonnet')!, '--tag', `finish${i + 1}`, '--apply', '--result', copyPath, '--drop', 'holds'],
+    '--model', opt('model', READ_MODEL)!, '--tag', `finish${i + 1}`, '--apply', '--result', copyPath, '--drop', 'holds'],
   { encoding: 'utf-8', shell: process.platform === 'win32', env: { ...process.env, PYTHON_BIN } });
   const u = /usage out=(\d+) cacheW=(\d+) cacheR=(\d+) in=\d+ turns=(\d+)/.exec(`${r.stdout}\n${r.stderr}`);
   if (u) { tot.out += +u[1]; tot.cacheW += +u[2]; tot.cacheR += +u[3]; tot.calls += 1; }

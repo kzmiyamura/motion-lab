@@ -188,3 +188,53 @@
   .stage { aspect-ratio: 3 / 4; max-height: 68vh; }
   .tempo { margin-left: 0; }
 }
+
+/* 元の動画と 3D を並べる。縦長の動画が多いので携帯でも横に 2 つ、横長の動画は携帯では上下 */
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.pair .stage { aspect-ratio: auto; height: min(62vh, 640px); max-height: none; }
+.video {
+  width: 100%;
+  height: min(62vh, 640px);
+  object-fit: contain;
+  border-radius: 14px;
+  background: #000;
+}
+@media (max-width: 640px) {
+  .video { height: auto; max-height: 62vh; }
+  .pair .stage { height: 100%; }
+  .pair .overlay { top: 6px; left: 6px; gap: 4px; }
+  .pair:has(.videoWide) { grid-template-columns: 1fr; }
+  .pair:has(.videoWide) .video { height: auto; }
+  .pair:has(.videoWide) .stage { height: 44vh; }
+}
+
+/* 技の行。押すとその技から */
+.moves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.moveBtn {
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+  font-size: 0.72rem;
+  text-align: left;
+  color: var(--color-fg, #eaeef7);
+  background: var(--color-ui-dark2, #1e2740);
+  border: 1px solid var(--color-border2, rgba(255, 255, 255, 0.16));
+  border-radius: 10px;
+  padding: 0.45rem 0.7rem;
+}
+.moveBtn i {
+  font-style: normal;
+  color: var(--color-fg-dim, #7a86a8);
+  margin-right: 6px;
+}
+.moveBtn:focus-visible { outline: 2px solid #3d8bff; outline-offset: 2px; }
+.moveOn { background: #3d8bff; border-color: #3d8bff; color: #04122b; }
+.moveOn i { color: inherit; }

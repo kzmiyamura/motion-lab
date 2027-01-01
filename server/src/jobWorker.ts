@@ -20,8 +20,9 @@ import {
 } from './db.js';
 import { isAnalysisRunning } from './analysisJob.js';
 import { PRESETS, type JobContext } from './presets.js';
-import { runClaude, runClaudeAnchorReport,ClaudeAuthError, ClaudeRateLimitError } from './claudeRunner.js';
+import { runClaude, runClaudeAnchorReport, ClaudeAuthError, ClaudeRateLimitError, READ_MODEL } from './claudeRunner.js';
 import { judgeTurns } from './turnJudge.js';
+import { startHandReading, writeDanceScore } from './danceScore.js';
 import { segmentFinishNote } from './segmentFinish.js';
 import { writeHandLeadIn } from './handLeadIn.js';
 import { claudeFraction, clearJobProgress, parseProgressLine, setJobProgress } from './jobProgress.js';
@@ -46,6 +47,8 @@ const REFINE_BUDGET_SEC = Number(process.env.REFINE_BUDGET_SEC ?? 240);
 // ターンの判定（turn judge）: 既定で無効（TURN_JUDGE=1 で有効）。回る向き・回転数を一覧画像で Claude に読ませる（動画 1 本に 1 回）。
 // 正解表 4 本で向き 18/24 → 16/24 と下がったため出していない（docs/salsa-knowledge/README.md 反映済み 11）
 const TURN_JUDGE = process.env.TURN_JUDGE === '1';
+// 続けて見る段（flow_stage.py）: 既定で無効（FLOW_SHEETS=1 で有効）。細かい骨格の取り直しに動画 1 本で数分〜十数分かかる
+const FLOW_SHEETS = process.env.FLOW_SHEETS === '1';
 const RATE_LIMIT_BACKOFF_MS = 15 * 60 * 1000; // レート制限時の初回バックオフ（×retry回数で線形増）
 
 let busy = false;
@@ -126,14 +129,14 @@ function runPython(args: string[], signal: AbortSignal, onProgress?: (frac: numb
 }
 
 /**
- * 仕上げ段（既定オフ。環境変数 SEGMENT_FINISH=1 のときだけ）: main の結果で弱いカードを区間再解析（Sonnet）で直し、result.json に書き戻す。
+ * 仕上げ段（既定オフ。環境変数 SEGMENT_FINISH=1 のときだけ）: main の結果で弱いカードを区間再解析で直し、result.json に書き戻す。
  * 補助的な段なので、失敗してもジョブは止めず main の結果のまま進める（false を返す）
  */
 function finishWeakSegments(jobId: string, signal: AbortSignal): Promise<boolean> {
   return new Promise(resolve => {
     const serverDir = path.resolve(__dirname, '..');
     const tsx = path.join(serverDir, 'node_modules', '.bin', process.platform === 'win32' ? 'tsx.cmd' : 'tsx');
-    const proc = spawn(tsx, [path.join(serverDir, 'tools', 'finish-segments.ts'), '--job', jobId, '--model', process.env.SEGMENT_FINISH_MODEL ?? 'sonnet', '--in-place'], {
+    const proc = spawn(tsx, [path.join(serverDir, 'tools', 'finish-segments.ts'), '--job', jobId, '--model', process.env.SEGMENT_FINISH_MODEL ?? READ_MODEL, '--in-place'], {
       cwd: serverDir, signal, shell: process.platform === 'win32', env: { ...process.env, PYTHON_BIN },
     });
     let out = '';
@@ -299,6 +302,16 @@ export async function runJob(job: AnalysisJobRow): Promise<void> {
       const tracksArg = `--tracks=${ctx.measurementsPath.replace(/\.json$/, '.tracks.json')}`;
       await runPython([stripScript, ctx.videoPath, keyframesDir, tracksArg, ...specs], signal);
     }
+    // 技の候補の前後だけでなく、頭から終わりまでの続き写真を作る。無音でも足と技から「1」を出す。失敗しても従来の材料だけで続ける
+    if (preset.stages.flowSheets && FLOW_SHEETS && existsSync(ctx.measurementsPath)) {
+      try {
+        await runPython([path.resolve(__dirname, '../analysis/flow_stage.py'), ctx.videoPath, ctx.modelPath, ctx.measurementsPath], signal);
+      } catch (e) {
+        if (signal.aborted) throw e;
+        rmSync(path.join(outDir, 'flow'), { recursive: true, force: true });
+        console.warn(`[jobWorker] flow sheets skipped: ${e instanceof Error ? e.message.slice(-300) : e}`);
+      }
+    }
     // ROIデバッグ動画・骨格人形動画（mp4v）をブラウザ再生可能な H.264 へ変換
     setJobProgress(job.id, 'debug');
     if (preset.stages.debugVideos) {
@@ -315,6 +328,9 @@ export async function runJob(job: AnalysisJobRow): Promise<void> {
   if (preset.useClaude) {
     try {
       setJobProgress(job.id, 'claude');
+      // 3D の譜面に使う手のつなぎは、本体の読み取りと同時に読ませる（待ち時間を増やさない）
+      const dance = preset.stages.flowSheets && FLOW_SHEETS;
+      const hands = dance ? startHandReading(ctx.videoPath, ctx.measurementsPath, runPython, signal) : null;
       const r = await runClaude(jobDir, job.spec_snapshot, signal, {
         onImageProgress: (read, total) => setJobProgress(job.id, 'claude', claudeFraction(read, total)),
         promptFile: preset.promptFile, copySalsaKnowledge: preset.copySalsaKnowledge,
@@ -331,6 +347,10 @@ export async function runJob(job: AnalysisJobRow): Promise<void> {
         setJobProgress(job.id, 'moveFrames');
         if (preset.stages.normalizeRoutine) normalized = await normalizeRoutine(job.id, ctx, signal, preset.defaultOnBeat);
         if (preset.stages.moveFrames) await makeMoveFrames(job.id, ctx, signal);
+      }
+      if (hands) {
+        await hands;
+        await writeDanceScore(ctx.measurementsPath, runPython, signal);
       }
       setJobProgress(job.id, 'report');
       const reportBody = preset.stages.sceneFrames ? await withSceneFrames(job.id, ctx, r.reportMd, signal) : r.reportMd;

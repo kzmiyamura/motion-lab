@@ -16,6 +16,7 @@ CV の入れ替わりイベント（summary.events の CBL）は「入れ替わ�
 1コマの取り違えでも出るので、立ち位置そのものはこちらで読む
 """
 import json
+import math
 import os
 
 SETTLE_N = 2          # この数以上続いた向きだけを信じる（10fps で 0.2 秒）
@@ -92,6 +93,22 @@ def crossings(runs):
             "hiddenFrom": round(a["to"], 2), "hiddenTo": round(b["from"], 2),
         })
     return out
+
+
+PATH_SIDE_M = .15    # 2 人の X 差 [m] がこれ未満は、どちらが左右か決めない
+
+
+def path_series(paths):
+    """[(t, "left"|"right")] 女性の画面上の側。全コマを通した体の動き（summary.dancePath。3D の人形と同じ材料）から読む"""
+    return [(round(p["t0"] + k * p["dt"], 2), "right" if w > m else "left")
+            for p in paths or [] for k, (m, w) in enumerate(zip(p["leader"]["x"], p["follower"]["x"])) if abs(w - m) >= PATH_SIDE_M]
+
+
+def widest(paths, a, b):
+    """a〜b 秒で 2 人が一番離れた時刻（summary.dancePath。オープンブレイク）。記録が無ければ None"""
+    d = [(math.hypot(p["follower"]["x"][k] - p["leader"]["x"][k], p["follower"]["z"][k] - p["leader"]["z"][k]), p["t0"] + k * p["dt"])
+         for p in paths or [] for k in range(len(p["leader"]["x"])) if a <= p["t0"] + k * p["dt"] <= b]
+    return max(d)[1] if d else None
 
 
 def side_at(runs, t, max_dist=None):

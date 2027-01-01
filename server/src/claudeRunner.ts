@@ -29,7 +29,7 @@ function usageTargetOfSub(subDir: string): { outDir: string; jobId: string } {
 const CLAUDE_BIN = process.env.CLAUDE_BIN ?? 'claude';
 const PROMPT_PATH = path.resolve(__dirname, '../prompts/runner-prompt.md');
 const ANCHOR_PROMPT_PATH = path.resolve(__dirname, '../prompts/anchor-prompt.md');
-const MAX_TURNS = process.env.CLAUDE_MAX_TURNS ?? '30';
+const MAX_TURNS = process.env.CLAUDE_MAX_TURNS ?? '150';   // 続き写真を通して読むと 80 回ほど使う（116859cb で 78）。30 だと途中で切れる
 const PYTHON_BIN = process.env.PYTHON_BIN ?? 'python3';
 /**
  * 裁定役が必要なときだけ Read する技辞典・On2 の拍の資料（docs/salsa-knowledge）。
@@ -73,43 +73,56 @@ export function claudeSlimArgs(tools: string[]): string[] {
   ];
 }
 
-export type ClaudeKind = 'main' | 'anchor' | 'turnJudge';
+export type ClaudeKind = 'main' | 'anchor' | 'turnJudge' | 'hands';
 
 const MODEL_ENV: Record<ClaudeKind, string> = {
   main: 'CLAUDE_MODEL_MAIN',
   anchor: 'CLAUDE_MODEL_ANCHOR',
   turnJudge: 'CLAUDE_MODEL_TURNJUDGE',
+  hands: 'CLAUDE_MODEL_HANDS',
 };
 
+/** 動画を読む全部の段の既定（2027-01-01 ユーザー指定「Sonnet は使わない。Opus 5.6 の effort max」）。速さや消費を理由に下げない */
+export const READ_MODEL = 'claude-opus-5-6';
+export const READ_EFFORT = 'max';
+
 /**
- * 段階ごとのモデル（CLAUDE_MODEL_MAIN / CLAUDE_MODEL_ANCHOR / CLAUDE_MODEL_TURNJUDGE）。
- * 値は claude CLI の --model にそのまま渡す（例 sonnet / opus / claude-sonnet-5-5）。
- * 未設定・空なら null で --model を付けない（CLI の既定モデル = 従来どおり）。呼ぶたびに読むので再起動なしの単発実行でも効く
+ * 段階ごとのモデル。既定は READ_MODEL。CLAUDE_MODEL_MAIN / CLAUDE_MODEL_ANCHOR / CLAUDE_MODEL_TURNJUDGE で上書きできる
+ * （値は claude CLI の --model にそのまま渡す）。呼ぶたびに読むので再起動なしの単発実行でも効く
  */
-export function modelForStep(kind: ClaudeKind, env: NodeJS.ProcessEnv = process.env): string | null {
+export function modelForStep(kind: ClaudeKind, env: NodeJS.ProcessEnv = process.env): string {
   const v = env[MODEL_ENV[kind]]?.trim();
-  if (!v) return null;
+  if (!v) return READ_MODEL;
   // Windows は shell 経由で起動するので、モデル名に使う文字以外は argv に置かない
   if (!/^[\w.\-[\]]+$/.test(v)) {
     console.warn(`[claudeRunner] ${MODEL_ENV[kind]} を無視しました（使えない文字を含む）: ${JSON.stringify(v)}`);
-    return null;
+    return READ_MODEL;
   }
   return v;
 }
 
 /**
- * main の思考量（CLAUDE_EFFORT_MAIN。claude CLI の --effort: low / medium / high / xhigh / max）。
- * 未設定・空・不正な値なら null で --effort を付けない（CLI の既定 = 従来どおり）。main 以外には付けない
+ * 段階ごとの思考量（claude CLI の --effort: low / medium / high / xhigh / max）。既定は READ_EFFORT。
+ * CLAUDE_EFFORT_MAIN / CLAUDE_EFFORT_ANCHOR / CLAUDE_EFFORT_TURNJUDGE で上書きできる（不正な値は既定に戻す）
  */
-export function effortForStep(kind: ClaudeKind, env: NodeJS.ProcessEnv = process.env): string | null {
-  if (kind !== 'main') return null;
-  const v = env.CLAUDE_EFFORT_MAIN?.trim().toLowerCase();
-  if (!v) return null;
+export function effortForStep(kind: ClaudeKind, env: NodeJS.ProcessEnv = process.env): string {
+  const name = MODEL_ENV[kind].replace('MODEL', 'EFFORT');
+  const v = env[name]?.trim().toLowerCase();
+  if (!v) return READ_EFFORT;
   if (!['low', 'medium', 'high', 'xhigh', 'max'].includes(v)) {
-    console.warn(`[claudeRunner] CLAUDE_EFFORT_MAIN を無視しました: ${JSON.stringify(v)}`);
-    return null;
+    console.warn(`[claudeRunner] ${name} を無視しました: ${JSON.stringify(v)}`);
+    return READ_EFFORT;
   }
   return v;
+}
+
+/**
+ * claude に渡す環境変数。pm2 を Claude Code の中から起動・再起動すると、そのセッションの印（CLAUDECODE・CLAUDE_CODE_SESSION_ID など）が
+ * サーバーに残る。読み取りはどのセッションの子でもないので外す（ログインの CLAUDE_CODE_OAUTH_TOKEN と、こちらの設定 CLAUDE_MODEL_* などは残す）
+ */
+export function claudeEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const session = /^(CLAUDECODE|CLAUDE_CODE_(?!OAUTH_TOKEN$).*|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_AGENT_SDK_VERSION)$/;
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !session.test(k)));
 }
 
 /** claude に渡す引数（プロンプトは stdin。argv にはフラグだけ） */
@@ -150,8 +163,8 @@ export function stageFlatDir(srcDir: string, label: string, root?: string): stri
   return dst;
 }
 
-/** 本解析で Claude に見せる out/ の中身。動画・コマ画像・原盤（tracks）は見せない */
-const OUT_SKIP_DIRS = new Set(['report_frames', 'move_frames', 'anchor', 'turn_judge']);
+/** 本解析で Claude に見せる out/ の中身。動画・コマ画像・原盤（tracks・細かい骨格）・別の段が読む写真（hands）は見せない */
+const OUT_SKIP_DIRS = new Set(['report_frames', 'move_frames', 'anchor', 'turn_judge', 'hands']);
 
 export function stageJobDir(jobDir: string, root?: string): string {
   const dst = makeWorkdir(path.basename(jobDir), root);
@@ -169,7 +182,7 @@ export function stageJobDir(jobDir: string, root?: string): string {
         const top = rel.split(path.sep)[0];
         if (OUT_SKIP_DIRS.has(top)) return false;
         const base = path.basename(src);
-        return !(/\.mp4$/i.test(base) || /\.tracks\.json$/i.test(base) || /^audio\.wav$/i.test(base));
+        return !(/\.(mp4|npz)$/i.test(base) || /\.tracks\.json$/i.test(base) || /^audio\.wav$/i.test(base) || base === 'dance.json');
       },
     });
   } else {
@@ -198,6 +211,8 @@ export interface RunnerPromptInfo {
   readAllImages?: boolean;
   /** 作業場所の out/keyframes にあるストリップ・detail の枚数（readAllImages の指示に書く） */
   imageCount?: number;
+  /** 続き写真の指示（flowSection の結果）。無ければ従来どおり */
+  flow?: string;
 }
 
 /**
@@ -259,6 +274,51 @@ export function readSessionLog(stdout: string, workDir: string, projectsDir = pa
   return null;
 }
 
+/** 続き写真に並べた踊りの区間 [から, まで]（out/flow/index.json）。読めなければ空 */
+export function flowSegments(workDir: string): [number, number][] {
+  try {
+    const s = JSON.parse(readFileSync(path.join(workDir, 'out', 'flow', 'index.json'), 'utf-8')).segments;
+    return Array.isArray(s) ? s : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 続き写真（out/flow/flow_*.jpg）のファイル名。無ければ空 */
+export function listFlowSheets(workDir: string): string[] {
+  const d = path.join(workDir, 'out', 'flow');
+  return existsSync(d) ? readdirSync(d).filter(f => /^flow_\d+\.jpg$/i.test(f)).sort() : [];
+}
+
+/** 続き写真があるジョブだけに付ける指示（prompts/flow-reading.md + result.json への書き方） */
+export function flowSection(sheets: string[], guide: string, segments: [number, number][] = []): string {
+  return [
+    '# 続き写真の読み方（このジョブへの追加指示。上の説明と食い違う所はこちらを優先する）',
+    '',
+    `写真は \`out/flow/\` の ${sheets.length} 枚（\`${sheets[0]}\` 〜 \`${sheets[sheets.length - 1]}\`）。**最初に全部を 1 回で並列に Read し、通しで流れを読んでから**行を決める。`,
+    ...(segments.length ? ['', `踊りは ${segments.map(([a, b]) => `${a.toFixed(1)}〜${b.toFixed(1)} 秒`).join(' と ')}。写真はこの間だけを並べてある。この外（一時停止・操作画面・頭に戻った繰り返し）は行にしない。`] : []),
+    '',
+    guide.trim(),
+    '',
+    '## 材料の使い分け',
+    '',
+    '- **誰が何をしたか・並び方・入り方・手のつながり・どこで技が変わるか**は続き写真で決める。計測の技の候補（events）に引きずられない。候補が無い所にも技はある',
+    '- **回る向きと回転数**は続き写真だけで決めない（半拍おきなので読み違えた例がある）。ターンごとに `out/keyframes/` のストリップ（0.1 秒刻み）を読み、計測の `spin` と照らす。ストリップと `spin` が同じなら、続き写真の印象よりそちらを採る',
+    '- 計測が女性のターンとした所は、ストリップで顔→背中→顔と 1 周していないと確かめられたときだけ外す。写真が小さくて分からないだけなら、ターンとして残して自信を下げる',
+    '- 写真のカウントは計算で出したもの。自分で数え直して変えない。カウントの無い写真なら、本文にもカウントの数字を書かない',
+    '- 動画が頭に戻って同じ映像が繰り返す所、題字、録画の操作画面は行にしない',
+    '',
+    '## result.json への書き方',
+    '',
+    '- カウントのある写真では、行は 8 カウントごとに 1 つ。`start` は**その 8 カウントの「1」の秒**（写真の下の段の左端）。同じ技が続いても 8 カウントごとに行を分ける',
+    '- **1 行に書くのは、上の段の 5-6-7-8 と、そのすぐ下の段の 1-2-3-4 の 2 段だけ**（`start` の約 4 拍前から 4 拍後まで）。`turn`・`leaderTurn`・`holdStart`・`holdEnd`・`story` も全部この範囲。下の段のあとに来る 5-6-7 の動き（男性のターンなど）は**次の行**に書く。この行に混ぜない。時系列は「5-6-7 の準備や男性のターン → 1-2-3 の本体」の順になる',
+    '- 各行に `story` を必ず付ける: `{"entry": "入り方", "leader": "男性がすること", "follower": "女性がすること"}`。どれも 1 文・全角 45 文字まで。見えない欄は null。`steps` は書かない',
+    '- **女性を通す行（CBL・逆CBL・シャドーへ引き込む等）には必ず `"entryMove"` を書く**。通り始める直前の約 0.5 秒のコマを見て、次の 1 つを選ぶ: `"open_break"`（手をつないだまま 2 人とも後ろ足に体重を乗せて離れる。つないだ手の片方が上がっていてもよい）/ `"closed"`（組んだまま）/ `"turn"`（ターンから止まらずに続く）/ `"other"`。動画の最初の行も、映っている範囲の直前のコマで選ぶ。`open_break` は画面の技名が「オープンブレイクからの…」になるので、`name` には入れない',
+    '- 組んだまま揺れているだけの行は `move: "other"`・`name: "組んだまま揺れる"`・`holdStart: "closed"`',
+    '- 名前に「?」を付けない。自信の低さは `confidence` に書く（0.5 未満なら画面で「たぶん」と出る）',
+  ].join('\n');
+}
+
 /** 作業場所の主なファイル（相対パス）。keyframes はファイル名が多いので digest 側に任せ、個数だけ書く */
 export function listWorkdirFiles(workDir: string): string[] {
   const out: string[] = [];
@@ -288,7 +348,7 @@ export function buildRunnerPrompt(basePrompt: string, specMarkdown: string, info
     '- 成果物は `out/result.json` と `out/report.md`（Write で直接書く。result.json の組み立てに Python スクリプトが要るときだけ上の python を使う）。書き終えたら、読み返し・誤記探しの追加確認はせず、短い要約だけ返して終える',
   ].join('\n');
   const extra = info.readAllImages && (info.imageCount ?? 0) > 0 ? `\n\n${readAllImagesSection(info.imageCount!)}` : '';
-  return `${basePrompt}\n\n${env}${extra}\n\n---\n\n${specMarkdown}`;
+  return `${basePrompt}\n\n${env}${extra}${info.flow ? `\n\n${info.flow}` : ''}\n\n---\n\n${specMarkdown}`;
 }
 
 /** レート制限・使用量上限。リトライ（バックオフ）対象 */
@@ -348,7 +408,7 @@ function runClaudeAnchorOnce(anchorDir: string, signal: AbortSignal): Promise<{ 
     const model = modelForStep('anchor');
     const proc = spawn(CLAUDE_BIN, buildClaudeArgs('anchor', '10', model), {
       cwd: workDir,
-      env: { ...process.env },
+      env: claudeEnv(),
       signal,
       shell: process.platform === 'win32',
     });
@@ -416,7 +476,7 @@ export function runClaudeTurnJudge(stripDir: string, items: TurnJudgeItem[], sig
     const model = modelForStep('turnJudge');
     const proc = spawn(CLAUDE_BIN, buildClaudeArgs('turnJudge', String(items.length + 10), model), {
       cwd: workDir,
-      env: { ...process.env },
+      env: claudeEnv(),
       signal,
       shell: process.platform === 'win32',
     });
@@ -493,7 +553,7 @@ export function countImageReadsLive(workDir: string, projectsDir = path.join(os.
  * Windows の Python は既定で cp932 で書くので、encoding を付け忘れると normalize_routine.py が読めず、
  * サーバー側（utf-8 で読む）でも日本語が化ける（2026-10-08 Sonnet の試走で発生）
  */
-export function mainEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function mainEnv(base: NodeJS.ProcessEnv = claudeEnv()): NodeJS.ProcessEnv {
   return { ...base, PYTHONUTF8: '1' };
 }
 
@@ -523,12 +583,14 @@ export function runClaude(jobDir: string, specMarkdown: string, signal: AbortSig
   const model = modelForStep('main');
   const readAll = needsReadAllImages(model);
   const imageCount = listJudgeImages(path.join(workDir, 'out', 'keyframes')).length;
+  const flowSheets = listFlowSheets(workDir);
   const promptText = buildRunnerPrompt(readFileSync(promptPath, 'utf-8'), specMarkdown, {
     pythonBin: PYTHON_BIN,
     hasDigest: existsSync(path.join(workDir, 'out', 'digest.json')),
     files: listWorkdirFiles(workDir),
     readAllImages: readAll,
     imageCount,
+    flow: flowSheets.length ? flowSection(flowSheets, readFileSync(path.resolve(__dirname, '../prompts/flow-reading.md'), 'utf-8'), flowSegments(workDir)) : undefined,
   });
 
   return new Promise((resolve, reject) => {

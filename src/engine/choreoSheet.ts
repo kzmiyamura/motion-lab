@@ -44,6 +44,8 @@ export type SheetRow = {
   endHand?: string | null;
   /** ふつうの言葉で書く行（plainMove.ts）の、手の文。これがある行は記号の多い状態の帯などを出さない */
   plainHands?: string;
+  /** 誰が何をするかの文（routine.moves[].story。続き写真で読んだ新しい解析だけ）。これがある行は「?」でなく文の「たぶん」で伝える */
+  story?: StoryLine[];
   /** 手の状態と回転が規則に合わないときの注意 */
   handNote?: string | null;
   /** 技の頭の立ち位置（動画の画面の左右そのまま）: 「立ち位置：男が右」。分からなければ null */
@@ -192,6 +194,10 @@ export type MoveDiagramData = {
   turn: { by: 'leader' | 'follower' | 'both'; direction: 'left' | 'right' | null; rotations: number | null; kind: TurnKind | null; word?: string; /** ふつうの言葉の行: 図と渦巻きに出す文（「女性が右に、たぶん2回転」） */ plain?: string } | null;
   /** つないでいる手（男の手が先: LR = 男左×女右）。片手のときだけ */
   hold: 'LR' | 'RR' | 'RL' | 'LL' | null;
+  /** 技の途中で手が替わる（どちらの手で回すかを、この欄からは言えない） */
+  handVaries?: boolean;
+  /** 女性が男性の脇を 2 回通る（行って、戻る） */
+  twice?: boolean;
   /** 図の下に出す説明（回転は turnLabel と同じ言い方） */
   caption: string;
 };
@@ -200,12 +206,23 @@ function sideOf(v: unknown): 'left' | 'right' | null {
   return v === 'left' || v === 'right' ? v : null;
 }
 
+/**
+ * 反対側へ通り抜けるときの半回転は、通り抜けの一部でターンとは呼ばない（CBL の途中の向き直り。2027-01-01 ユーザー）。
+ * 技名がターン（cbl_inside_turn など）の行はそのまま
+ */
+export function isPassHalfTurn(m: Pick<RoutineMove, 'move' | 'passSide' | 'turn'>): boolean {
+  const t = m.turn;
+  const passing = m.move === 'cbl' || m.move === 'reverse_cbl' || m.passSide === 'left' || m.passSide === 'right';
+  return !!t && t.by === 'follower' && typeof t.rotations === 'number' && t.rotations <= 0.5
+    && passing && !/_turn$/.test(String(m.move));
+}
+
 /** 行の図。パスも回転も立ち位置も無い技（ベーシック・シャイン等）は null */
-export function diagramFor(m: RoutineMove & { sides?: MoveSides | null }): MoveDiagramData | null {
+export function diagramFor(m: RoutineMove & { sides?: MoveSides | null; story?: unknown }): MoveDiagramData | null {
   // 女性が反対側へ抜けない技（ベーシック等）は、CV の立ち位置が入れ替わって見えても通過を描かない
   const sides = effectiveSides(m.move, m.sides ?? null) ?? null;
   const fs = sideOf(sides?.followerStart), fe = sideOf(sides?.followerEnd);
-  const t = m.turn as TurnLike | null | undefined;
+  const t = isPassHalfTurn(m) ? null : m.turn as TurnLike | null | undefined;
   const pass = m.passSide === 'left' || m.passSide === 'right' || m.passSide === 'return' ? m.passSide : null;
   const swapped = !!fs && !!fe && fs !== fe;
   if (!t && !pass && !swapped) return null;
@@ -217,13 +234,24 @@ export function diagramFor(m: RoutineMove & { sides?: MoveSides | null }): MoveD
     word: turnWord(t, m.move),
   } : null;
   const oneHand = (h?: RoutineHold | null) => (h === 'LR' || h === 'RR' || h === 'RL' || h === 'LL' ? h : null);
-  const parts = [passLabel(pass, sides), turnLabel(t, m.move)].filter(Boolean);
+  const twice = (pass === 'left' || pass === 'right') && fs === fe && /CBL(?:を2回|×2)/.test(String(m.name ?? ''));
+  const parts = [twice ? `女が男の${SIDE_WORD[pass as 'left' | 'right']}側を2回通る` : passLabel(pass, sides), turnLabel(t, m.move)].filter(Boolean);
+  // 流れで読んだ行は途中の持ち替えまで文にある。図の手は始まりの手だけにする
+  const read = !!m.story && typeof m.story === 'object';
   return {
     move: String(m.move ?? ''), followerStart: fs, followerEnd: fe, pass, turn,
-    hold: oneHand(m.holdStart) ?? oneHand(m.holdEnd),
+    hold: read ? oneHand(m.holdStart) : oneHand(m.holdStart) ?? oneHand(m.holdEnd),
+    ...(read && m.holdStart !== m.holdEnd ? { handVaries: true } : {}),
+    ...(twice ? { twice: true } : {}),
     caption: parts.join(' ／ '),
   };
 }
+
+const FACING_WORD: Record<string, string> = {
+  face: '向かい合う', shadow_f: '女性が前で同じ向き', shadow_m: '男性が前で同じ向き', back: '背中合わせ', side: '横並び',
+};
+/** 測った 2 人の並び方（routine.moves[].facing。normalize_routine の apply_path）→ 言葉。回っている途中・記録なしは null */
+const facingWord = (v: unknown): string | null => (typeof v === 'string' ? FACING_WORD[v] ?? null : null);
 
 /** 立ち位置（画面の左右。女性の側から）: left → 「立ち位置：男が右」。「男右」だけだと手のことに読めるので言葉を付ける */
 export function startPosLabel(followerSide: 'left' | 'right' | null): string | null {
@@ -261,6 +289,38 @@ function isUncertain(m: RoutineMove, rawName: string): boolean {
   if (m.evidence === 'inferred' || m.confidence === 'doubtful') return true;
   if (typeof m.confidence === 'number' && m.confidence < LOW_CONFIDENCE) return true;
   return /[?？]$/.test(rawName);
+}
+
+/**
+ * 「×2」「×1½」では何の数か伝わらない（2027-01-01 ユーザー）ので、回る技は「（2回転）」「（1回転半）」、
+ * 回らない技の繰り返しは「CBLを2回」と書く
+ */
+export function spellRotations(name: string): string {
+  return name.replace(/^(.*)×(\d*)(½?)$/, (all, base: string, n: string, half: string) => {
+    if (!n && !half) return all;
+    if (!half && !/ターン|インサイド|アウトサイド|レフト|ライト|回り/.test(base)) return `${base}を${n}回`;
+    return `${base}（${n ? `${n}回転${half ? '半' : ''}` : '半回転'}）`;
+  });
+}
+
+/** 続き写真で読んだ行の技名を、ダンサーのふだんの言い方に: 「レフト1回→ライト3回」→「レフトターン1回→ライトターン3回」 */
+export function spokenName(name: string): string {
+  return spellRotations(name)
+    .replace(/左回りターン/g, 'レフトターン').replace(/右回りターン/g, 'ライトターン')
+    .replace(/(レフト|ライト|インサイド|アウトサイド)(?!ターン)/g, '$1ターン')
+    .replace(/CBL(?=インサイド|アウトサイド)/g, 'CBL＋')
+    .replace(/男性?の?(?=レフト|ライト)/g, '男性の');
+}
+
+export type StoryLine = { label: '入り方' | '男性' | '女性'; text: string };
+
+/** routine.moves[].story → 画面の行。中身が無ければ空 */
+export function storyLines(raw: unknown): StoryLine[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const o = raw as Record<string, unknown>;
+  return ([['入り方', o.entry], ['男性', o.leader], ['女性', o.follower]] as const)
+    .filter((x): x is readonly [StoryLine['label'], string] => typeof x[1] === 'string' && x[1].trim() !== '')
+    .map(([label, text]) => ({ label, text: text.trim() }));
 }
 
 function parseSteps(raw: unknown): SheetStep[] {
@@ -339,11 +399,24 @@ export function parseChoreoSheet(resultJson: string | null): ChoreoSheetData | n
       if (next?.start !== undefined && next.start > start) end = next.start;
       else if (beatSec) end = start + counts * beatSec;
     }
-    const name = dancerTurnName(m) ?? rawName.replace(/\s*[?？]$/, '');
+    const name = spellRotations(dancerTurnName(m) ?? rawName.replace(/\s*[?？]$/, ''));
     const hands = handStates(m);
     const plain = plainMove(m);
+    const story = storyLines((m as { story?: unknown }).story);
+    const unsure = isUncertain(m, rawName) || hands.conflict;
+    const maybe = story.length > 0 && unsure ? 'たぶん ' : '';
+    // 入り方が分かっていれば手の状態より先に言う（「オープンブレイクからの逆CBL」。手の状態は下の手の欄に出る）
+    const openBreak = (m as { entryMove?: unknown }).entryMove === 'open_break';
+    const spoken = (openBreak ? 'オープンブレイクからの' : '') + spokenName(rawName.replace(/\s*[?？]$/, ''));
+    const facing = (m as { facing?: { start?: unknown; end?: unknown } | null }).facing;
+    const facing0 = facingWord(facing?.start), facing1 = facing?.end === 'face' ? null : facingWord(facing?.end);
+    const endHand = plain ? null : endHandLabel(hands);
     const diagram = diagramFor(m);
     if (plain && diagram?.turn) { diagram.turn.plain = plain.move; diagram.caption = ''; }
+    // 「レフトターン1回→ライトターン3回」のように向きの違うターンが続く行は、図にも全部書く（turn に入るのは最後の 1 つだけ）
+    else if (story.length && diagram?.turn?.by === 'follower' && !diagram.pass && /^(?:(?:レフト|ライト)ターン\d*回?→?){2,}$/.test(spoken)) {
+      diagram.turn.plain = spoken; diagram.caption = `女: ${spoken}`;
+    }
     rows.push({
       index,
       no: index + 1,
@@ -356,18 +429,21 @@ export function parseChoreoSheet(resultJson: string | null): ChoreoSheetData | n
       move: typeof m.move === 'string' ? m.move : undefined,
       ...(phaseConfirmed ? { phaseConfirmed: true } : {}),
       ...(provisional ? { countUnknown: true } : {}),
-      name: plain?.move ?? name,
-      title: plain?.move ?? titleWithHand(name, m.move, hands.start),
-      endHand: plain ? null : endHandLabel(hands),
+      name: plain?.move ?? (story.length ? spoken : name),
+      title: plain?.move ?? (!story.length ? (openBreak ? 'オープンブレイクからの ' : '') + titleWithHand(name, m.move, hands.start)
+        : maybe + (openBreak ? spoken : titleWithHand(spoken, m.move, hands.start === 'none' ? null : hands.start))),
+      endHand: endHand && facing1 ? `${endHand}（${facing1}）` : endHand,
       ...(plain ? { plainHands: plain.hands } : {}),
+      ...(story.length ? { story } : {}),
       handNote: hands.conflict ? HAND_CONFLICT_NOTE : null,
-      startPos,
-      steps: provisional ? [] : parseSteps(m.steps),   // 「2で…」の数字も当て推量になる
+      startPos: startPos && facing0 ? `${startPos}（${facing0}）` : startPos,
+      // 「2で…」の数字も当て推量になる。流れで読んだ行に技の型どおりの手順を並べると、文と食い違う
+      steps: provisional || (story.length && (m as { stepsSource?: unknown }).stepsSource === 'template') ? [] : parseSteps(m.steps),
       hold: plain?.hands ?? holdLabel(hands.start, hands.end),
-      turn: turnLabel(m.turn, m.move),
-      leaderTurn: leaderTurnLabel(m.leaderTurn),
+      turn: isPassHalfTurn(m) ? null : turnLabel(m.turn, m.move),
+      leaderTurn: story.length ? null : leaderTurnLabel(m.leaderTurn),   // 流れで読んだ行は「男性」の文に書いてある
       pass: passLabel(m.passSide, sidesEff),
-      uncertain: !plain && (isUncertain(m, rawName) || hands.conflict),   // ふつうの言葉の行は文の中の「たぶん」で伝える
+      uncertain: !plain && !story.length && unsure,   // ふつうの言葉の行は文の中の「たぶん」で伝える
       diagram,
     });
   });

@@ -112,14 +112,14 @@ function monotoneCyclic(vals: number[], x: number): number {
 type FootKey = [number, number, number?, 'charge'?];
 // heelDown は「踵が床に着く拍」。サルサは 1235 67 をボールで踊り、4・8 だけ踵が下りる
 type FootSpec = { keys: FootKey[]; taps: number[]; flow?: boolean; heelDown?: number[] };
-const CHARGE_POW = 2.4;         // 「ため」の強さ。大きいほど後半に動きが寄る
+export const CHARGE_POW = 2.4;         // 「ため」の強さ。大きいほど後半に動きが寄る
 const HEEL_FALL = 1;            // 踵が下りきるまでの拍数（＝ため）
 const HEEL_RISE = 0.5;          // 踵が抜けるまでの拍数（＝AND で蹴る）
 const STEP_DUR = 0.35;          // 1歩にかける既定の拍数
 const TAP_DUR = 0.25;           // 踏み直しの浮き時間
-const ANKLE_Y = 0.115;          // ボールで立っているときの足首高さ（踵が浮いている）
-const HEEL_DROP = 0.035;        // 踵が下りたときに足首が沈む量 → ベタ足で 0.08
-const STEP_LIFT = 0.07;         // 移動中に浮く高さ
+export const ANKLE_Y = 0.115;          // ボールで立っているときの足首高さ（踵が浮いている）
+export const HEEL_DROP = 0.035;        // 踵が下りたときに足首が沈む量 → ベタ足で 0.08
+export const STEP_LIFT = 0.07;         // 移動中に浮く高さ
 const TAP_LIFT = 0.075;         // 踏み直しの浮き（その場で踏むのが見えるよう歩幅移動より高く）
 const FOOT_LATERAL = 0.09;      // 足のスタンス幅（体ローカルx）
 const FULL_STEP = 0.15;         // この距離を「一歩ぶん」として浮きの高さを按分する
@@ -366,8 +366,8 @@ function placeJoints(
  * placeJoints のワールド足版。CBL は体が回りながら進むので、足は体ローカルではなく
  * 「踏んだワールド座標」で持つ（回っても進んでも床を滑らない）。
  */
-type WorldFoot = { x: number; z: number; lift: number; heel: number; toe?: number };
-function placeJointsWorld(
+export type WorldFoot = { x: number; z: number; lift: number; heel: number; toe?: number };
+export function placeJointsWorld(
   x: number, z: number, yaw: number, hipY: number,
   lookX: number, lookZ: number,
   feet: [WorldFoot, WorldFoot],
@@ -653,7 +653,7 @@ function fFoot(lands: CblLand[], foot: 'L' | 'R', beat: number, dx: number, dz: 
 }
 
 /** 踵の下り具合。1235 67 はボール立ち、4・8 だけ荷重足の踵が下りる */
-function cblHeelAt(foot: 'L' | 'R', beat: number, mirror = false): number {
+export function cblHeelAt(foot: 'L' | 'R', beat: number, mirror = false): number {
   // 女は荷重する足が男と逆（4 は右、8 は左）
   const c = CBL_HEEL[mirror ? (foot === 'L' ? 'R' : 'L') : foot];
   const phase = ((beat % 8) + 8) % 8;      // 0 = カウント8、1 = カウント1 …

@@ -12,6 +12,7 @@ import { flipCaption, isLegLabel, loadCaptionsOn, saveCaptionsOn } from '../engi
 import { FlowList } from './FlowList';
 import { useWideScreen } from '../hooks/useWideScreen';
 import { useTapActivate } from '../hooks/useTapActivate';
+import { See3D } from './ChoreoSheet';
 import sheetStyles from './ChoreoSheet.module.css';
 import styles from './FlipView.module.css';
 
@@ -41,6 +42,8 @@ type Props = {
   onList?: () => void;
   /** レポートを閉じる */
   onClose?: () => void;
+  /** 動画から作った 3D があるとき: その技の頭から 3D タブで流す */
+  onSee3D?: (row: SheetRow) => void;
   title?: string;
 };
 
@@ -265,7 +268,7 @@ function overlayLabel(f: FlipFrame, i: number, row: SheetRow): string {
 
 // ─── 解説のページ ─────────────────────────────────────────────────────────────
 
-function MovePage({ row }: { row: SheetRow }) {
+function MovePage({ row, onSee3D }: { row: SheetRow; onSee3D?: (row: SheetRow) => void }) {
   const facts = (row.diagram ? [] : [row.turn, row.pass]).filter(Boolean).join(' ／ ');
   return (
     <article className={styles.page} aria-label={`#${row.no} ${row.name}`}>
@@ -278,6 +281,12 @@ function MovePage({ row }: { row: SheetRow }) {
         {row.title ?? row.name}
         {row.uncertain && <span className={sheetStyles.q} title="推定を含む（自信が低い）" aria-label="推定">?</span>}
       </h2>
+      {row.story && (
+        <dl className={sheetStyles.story} data-testid="story">
+          {row.story.map(s => <div key={s.label}><dt>{s.label}</dt><dd>{s.text}</dd></div>)}
+        </dl>
+      )}
+      {onSee3D && row.start !== null && <See3D row={row} onSee={onSee3D} />}
       {row.plainHands && <p className={sheetStyles.plainHands} data-testid="plain-hands">{row.plainHands}</p>}
       {row.endHand && <p className={sheetStyles.endHand} data-testid="end-hand">{row.endHand}</p>}
       {row.handNote && <p className={styles.facts}>⚠ {row.handNote}</p>}
@@ -309,10 +318,11 @@ type SwipeProps = {
   onPage: (p: number) => void;
   /** go(-1 | 1) を外（キー操作）から呼べるように */
   goRef: RefObject<((step: -1 | 1) => void) | null>;
+  onSee3D?: (row: SheetRow) => void;
 };
 
 /** 横に払ってめくる。前・今・次の 3 ページを並べ、指に合わせてずらし、離したらスナップする */
-function SwipePages({ rows, page, onPage, goRef }: SwipeProps) {
+function SwipePages({ rows, page, onPage, goRef, onSee3D }: SwipeProps) {
   const n = rows.length;
   const viewRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState(0);
@@ -400,7 +410,7 @@ function SwipePages({ rows, page, onPage, goRef }: SwipeProps) {
         {slots.map(({ k, row }) => (
           <div key={row.index} className={styles.slot} style={{ transform: `translateX(${k * 100}%)` }}
             aria-hidden={k !== 0} data-current={k === 0 ? 'true' : undefined}>
-            <MovePage row={row} />
+            <MovePage row={row} onSee3D={onSee3D} />
           </div>
         ))}
       </div>
@@ -424,7 +434,7 @@ export function ReportViewToggle({ view, onChange }: { view: 'flip' | 'list'; on
 // ─── 全体 ─────────────────────────────────────────────────────────────────────
 
 export function FlipView({
-  sheet, frames, framesIndex, resolveUrl, initialIndex, onIndexChange, onList, onClose, title,
+  sheet, frames, framesIndex, resolveUrl, initialIndex, onIndexChange, onList, onClose, onSee3D, title,
 }: Props) {
   const rows = sheet.rows;
   const n = rows.length;
@@ -549,7 +559,7 @@ export function FlipView({
         </div>
       </div>
       <div className={styles.bottom}>
-        <SwipePages rows={rows} page={page} onPage={changePage} goRef={goRef} />
+        <SwipePages rows={rows} page={page} onPage={changePage} goRef={goRef} onSee3D={onSee3D} />
         <nav className={styles.nav} aria-label="技の移動">
           <button type="button" className={styles.navBtn} disabled={!prev} {...tap(() => goRef.current?.(-1))}
             aria-label={prev ? `前の技: #${prev.no} ${prev.name}` : '前の技なし'}>

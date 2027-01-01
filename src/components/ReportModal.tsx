@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { getJobDetail, resolveHomeServerUrl, type AnalysisJobDetail } from '../engine/homeServer';
 import { routineFromResult } from '../engine/routineClip';
 import { sendRoutineTo3D } from '../engine/routineBus';
+import { parseDanceScore, type DanceScore } from '../engine/scoreClip';
 import {
   mapFrameUrls, moveFramesPending, parseChoreoSheet, parseMoveFrames, reportSummary,
-  type MoveFrameSet,
+  type MoveFrameSet, type SheetRow,
 } from '../engine/choreoSheet';
 import { ChoreoSheet } from './ChoreoSheet';
 import { GeneralReport } from './GeneralReport';
@@ -272,9 +273,22 @@ export function ReportModal({ jobId, videoTitle, baseUrl, videoUrl, onClose }: P
   const canReproduce = countEvents(job?.resultJson ?? null) > 0;
   // 解析の技の並びを、アプリ内の 3D（手描きの振付を並べたもの）で再生する
   const routine = routineFromResult(job?.resultJson ?? null);
-  const playIn3D = () => {
-    if (!routine) return;
-    sendRoutineTo3D(routine, videoTitle);
+  // 動画から作った譜面（out/dance.json）があれば、手描きの振付ではなく動画どおりの動きを、元の動画と並べて再生する
+  const [score, setScore] = useState<DanceScore | null>(null);
+  useEffect(() => {
+    const url = job ? resolveHomeServerUrl(baseUrl, `/analysis-output/${jobId}/out/dance.json`) : null;
+    if (!url) return;
+    let off = false;
+    fetch(url, { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(j => { if (!off) setScore(parseDanceScore(j)); })
+      .catch(() => { /* 譜面の無い古いレポート */ });
+    return () => { off = true; };
+  }, [job, baseUrl, jobId]);
+  const playIn3D = (row?: SheetRow) => {
+    if (!routine && !score) return;
+    const rows = (sheet?.rows ?? []).filter(r => r.start !== null).map(r => ({ start: r.start!, name: r.title ?? r.name }));
+    sendRoutineTo3D(routine, videoTitle, score ? { score, rows, videoUrl: videoUrl ?? null, at: row?.start ?? null } : undefined);
     onClose();
   };
 
@@ -323,6 +337,7 @@ export function ReportModal({ jobId, videoTitle, baseUrl, videoUrl, onClose }: P
                 states={sheetStates}
                 frames={listFrames}
                 onPlay={videoUrl ? practice.playRow : undefined}
+                onSee3D={score ? playIn3D : undefined}
                 playingIndex={practice.session ? practice.current : null}
                 toolbar={practice.timeline ? (
                   <PracticeToolbar
@@ -369,10 +384,10 @@ export function ReportModal({ jobId, videoTitle, baseUrl, videoUrl, onClose }: P
               : <p className={styles.hint}>このジョブにはレポートがありません（status: {job.status}{job.errorMessage ? ` / ${job.errorMessage}` : ''}）</p>
           )}
         </div>
-        {(canReproduce || routine) && (
+        {(canReproduce || routine || score) && (
           <div className={styles.genRow}>
-            {routine && (
-              <button className={styles.genBtn} onClick={playIn3D}>
+            {(routine || score) && (
+              <button className={styles.genBtn} onClick={() => playIn3D()}>
                 🧍 3Dで再現
               </button>
             )}
@@ -397,6 +412,7 @@ export function ReportModal({ jobId, videoTitle, baseUrl, videoUrl, onClose }: P
             onIndexChange={setFlipAt}
             onList={() => switchView('list')}
             onClose={onClose}
+            onSee3D={score ? playIn3D : undefined}
             title={videoTitle}
           />,
           document.body,

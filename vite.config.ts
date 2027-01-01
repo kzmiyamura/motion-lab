@@ -80,7 +80,7 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: './src/__tests__/setup.ts',
-    // エージェントの worktree（.claude/worktrees/）の中のテストまで拾わない
-    exclude: [...configDefaults.exclude, '.claude/**'],
+    // エージェントの worktree（.claude/worktrees/）の中のテストと、サーバーのテスト（node:test。cd server; npm test）は拾わない
+    exclude: [...configDefaults.exclude, '.claude/**', 'server/**'],
   },
 });

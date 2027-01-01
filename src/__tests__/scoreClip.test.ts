@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { parseDanceScore, scoreClip, type DanceScore, type ScoreBody } from '../engine/scoreClip';
+import { CoupleSolver, buildRigObjects, type Rig } from '../engine/coupleSolver';
+import { wristWorld } from '../engine/rigMetrics';
+
+/** 2 人が 0.7m 離れて向かい合い、男の左手と女の右手をつないだまま、3〜4 秒に女が 1 回左へ回る譜面 */
+function make(opts: { turn?: number; link?: string[]; count1?: number | null } = {}): DanceScore {
+  const fps = 30, n = 181, beat = 0.325;
+  const body = (x: number, yaw: (t: number) => number, hipY: number, sign: number): ScoreBody => {
+    const b: ScoreBody = { hipY, x: [], z: [], yaw: [], wrist: [[], []], elbow: [[], []] };
+    for (let i = 0; i < n; i++) {
+      const a = yaw(i / fps), c = Math.cos((a * Math.PI) / 180), s = Math.sin((a * Math.PI) / 180);
+      b.x.push(x); b.z.push(0); b.yaw.push(a);
+      [1, -1].forEach((side, k) => {
+        const at = (lat: number, fwd: number, y: number): [number, number, number] => [x + lat * side * c + fwd * s, y, -lat * side * s + fwd * c];
+        b.elbow[k].push(at(0.22, 0.05, 1.15));
+        b.wrist[k].push(at(0.16, 0.28, 1.1));
+      });
+    }
+    void sign;
+    return b;
+  };
+  const steps: DanceScore['steps'] = [];
+  for (const who of [0, 1]) for (const foot of [0, 1]) {
+    const counts = (who === 0) === (foot === 0) ? [1, 3, 6] : [2, 5, 7];
+    for (let bar = -1; bar < 3; bar++) for (const c of counts) {
+      const t = 0.4 + (bar * 8 + c - 1) * beat;
+      if (t > 0 && t < 6) steps.push([t, who, foot, who ? 0.35 : -0.35, foot ? 0.1 : -0.1, c]);
+    }
+  }
+  steps.sort((a, b) => a[0] - b[0]);
+  const spin = (t: number) => -90 + (opts.turn ?? 0) * Math.min(1, Math.max(0, t - 3));
+  return {
+    version: 1, from: 10, to: 16, fps, count1: opts.count1 === undefined ? 10.4 : opts.count1, period8: beat * 8,
+    leader: body(-0.35, () => 90, 1.0, 1), follower: body(0.35, spin, 0.975, -1),
+    hands: [{ t0: 0, t1: 6, link: opts.link ?? ['LR'], touch: [] }], steps,
+  };
+}
+
+function run(score: DanceScore, each: (rigs: [Rig, Rig], t: number) => void) {
+  const clip = scoreClip(score);
+  const solver = new CoupleSolver(clip, { noArmTimeline: false, keyPose: true });
+  const rigs: [Rig, Rig] = [buildRigObjects(), buildRigObjects()];
+  for (let i = 0; i < clip.frames.length; i++) {
+    solver.step(rigs, i / clip.fps, 1 / clip.fps);
+    rigs.forEach((r) => r.root.updateMatrixWorld(true));
+    each(rigs, i / clip.fps);
+  }
+  return clip;
+}
+
+describe('踊りの譜面 → 3D', () => {
+  it('形の違う JSON は読まない', () => {
+    expect(parseDanceScore(null)).toBeNull();
+    expect(parseDanceScore({ version: 2 })).toBeNull();
+    const s = make();
+    expect(parseDanceScore(s)).toBe(s);
+    expect(parseDanceScore({ ...s, leader: { ...s.leader, yaw: s.leader.yaw.slice(1) } })).toBeNull();
+  });
+
+  it('つないだ手は 2 人で同じ 1 点にある（1 組でも 2 組でも）', () => {
+    for (const link of [['LR'], ['LR', 'RL']]) {
+      let worst = 0;
+      run(make({ link }), (rigs, t) => {
+        if (t < 0.5) return;
+        for (const l of link) {
+          const a = wristWorld(rigs[0], l[0] === 'R' ? 1 : 0), b = wristWorld(rigs[1], l[1] === 'R' ? 1 : 0);
+          worst = Math.max(worst, a.distanceTo(b));
+        }
+      });
+      expect(worst).toBeLessThan(0.02);
+    }
+  });
+
+  it('1 回転は 1 回転ぶん回り、向きも本人の左回りのまま', () => {
+    let total = 0, prev: number | null = null;
+    run(make({ turn: 360, link: [] }), (rigs, t) => {
+      const y = rigs[1].root.rotation.y;
+      if (t > 0.3 && prev !== null) total += y - prev;
+      prev = y;
+    });
+    expect((total * 180) / Math.PI).toBeGreaterThan(340);
+    expect((total * 180) / Math.PI).toBeLessThan(380);
+  });
+
+  it('止まって踏んでいる足は床を滑らず、関節に NaN が出ない', () => {
+    const was = new Map<string, THREE.Vector3>();
+    const slide: number[] = [];
+    run(make(), (rigs, t) => rigs.forEach((r, d) => [0, 1].forEach((k) => {
+      const p = r.foot[k].getWorldPosition(new THREE.Vector3());
+      expect(Number.isFinite(p.x + p.y + p.z + r.hips.position.y)).toBe(true);
+      const q = was.get(`${d}${k}`);
+      if (q && t > 0.5 && p.y < 0.118 && q.y < 0.118) slide.push(Math.hypot(p.x - q.x, p.z - q.z) * 30);
+      was.set(`${d}${k}`, p);
+    })));
+    slide.sort((a, b) => a - b);
+    expect(slide[Math.floor(slide.length * 0.9)]).toBeLessThan(0.25);
+  });
+
+  it('カウントが分からない動画でも再生できる（拍の数字に頼らない）', () => {
+    const clip = run(make({ count1: null }), () => {});
+    expect(clip.frames).toHaveLength(181);
+    expect(clip.duration).toBeCloseTo(6, 2);
+  });
+});

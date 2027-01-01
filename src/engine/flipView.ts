@@ -9,6 +9,9 @@ import type { MoveFrameSet, SheetRow } from './choreoSheet';
  * （次のコマまでの時間）だけ出ている = カウントどおりの速さ。練習モードのクリックと同じ時計で鳴らせる。
  */
 
+/** 回っている人・本人の回る向き・画面のどちら側にいるか */
+export type Spin = { by: 'leader' | 'follower'; dir: 'left' | 'right'; side: 'left' | 'right' | null };
+
 /** パラパラ漫画の 1 コマ。strip は v1（帯だけの古いジョブ）を n 等分した i 番目 */
 export type FlipFrame = {
   url: string;
@@ -21,6 +24,8 @@ export type FlipFrame = {
   half?: boolean;
   /** 1/4・3/4 拍のコマ（half で label が空）。見出しは出さず直前の拍の字を保つ */
   quarter?: boolean;
+  /** このコマで回っている人（サーバーが全コマの体の動きから測ったもの）。空 = だれも回っていない。無い = 測っていない古いデータ */
+  spin?: Spin[];
   strip?: { n: number; i: number; tileW: number; gap: number };
 };
 
@@ -48,12 +53,13 @@ export const FALLBACK_BEAT_SEC = 0.35;
 // ─── index.json の読み取り ───────────────────────────────────────────────────
 
 function parseShot(raw: unknown, resolve: (u: string) => string): FlipFrame | null {
-  const f = raw as { t?: unknown; url?: unknown; count?: unknown; label?: unknown; key?: unknown; half?: unknown } | null;
+  const f = raw as { t?: unknown; url?: unknown; count?: unknown; label?: unknown; key?: unknown; half?: unknown; spin?: unknown } | null;
   if (!f || typeof f.url !== 'string' || !f.url) return null;
   const out: FlipFrame = { url: resolve(f.url), t: typeof f.t === 'number' && Number.isFinite(f.t) ? f.t : null };
   if (typeof f.count === 'number' && f.count >= 1 && f.count <= 8) out.count = Math.round(f.count);
   if (typeof f.label === 'string' && f.label.trim()) out.label = f.label.trim();
   if (f.key === true) out.key = true;
+  if (Array.isArray(f.spin)) out.spin = (f.spin as Spin[]).filter(s => s && (s.by === 'leader' || s.by === 'follower') && (s.dir === 'left' || s.dir === 'right'));
   if (f.half === true) {
     out.half = true;
     if (out.label === AND_LABEL) delete out.label; // 「&」は字の方（frameCaption）で出す

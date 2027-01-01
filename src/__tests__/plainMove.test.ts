@@ -26,7 +26,7 @@ describe('plainMove', () => {
     expect(plainMove({ ...base, plainText: undefined })).toBeNull();
     const row = { move: 'right_turn', start: 0, counts: 8, holdStart: 'RR', holdEnd: 'RR', confidence: 0.7, turn: base.turn };
     const s = parseChoreoSheet(JSON.stringify({ routine: { moves: [row, { ...row, start: 3, plainText: true }] } }))!;
-    expect(s.rows[0]).toMatchObject({ name: 'ライトターン×2', title: '右手同士で ライトターン×2', hold: '右手同士' });
+    expect(s.rows[0]).toMatchObject({ name: 'ライトターン（2回転）', title: '右手同士で ライトターン（2回転）', hold: '右手同士' });
     expect(s.rows[0].plainHands).toBeUndefined();
     expect(s.rows[1]).toMatchObject({
       name: '女性が右に、たぶん2回転', title: '女性が右に、たぶん2回転', endHand: null, uncertain: false,
@@ -34,6 +34,6 @@ describe('plainMove', () => {
     });
     expect(s.rows[1].diagram?.caption).toBe('');
     expect(spiralInfo(s.rows[1], 0, 0.5)?.label).toBe('女性が右に、たぶん2回転');
-    expect(spiralInfo(s.rows[0], 0, 0.5)?.label).toBe('男 右手で ライトターン ×2');
+    expect(spiralInfo(s.rows[0], 0, 0.5)?.label).toBe('男 右手で ライトターン2回転');
   });
 });

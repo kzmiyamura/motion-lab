@@ -125,7 +125,7 @@ describe('choreoSheet（純関数）', () => {
     expect(s.beatSec).toBeCloseTo(0.625);
     expect(s.rows).toHaveLength(4);
     expect(s.rows[2]).toMatchObject({
-      no: 3, time: '0:14', counts: '1-8', name: 'CBL＋インサイドターン×1½', title: '男の左手×女の右手で CBL＋インサイドターン×1½', endHand: '終わり：右手同士', start: 14.2, end: 19.4,
+      no: 3, time: '0:14', counts: '1-8', name: 'CBL＋インサイドターン（1回転半）', title: '男の左手×女の右手で CBL＋インサイドターン（1回転半）', endHand: '終わり：右手同士', start: 14.2, end: 19.4,
       hold: '男の左手×女の右手 → 右手同士', turn: '女: インサイドターン1½回転（反時計回り）', pass: '女が男の左側を通る', uncertain: true,
     });
     // steps は最大2行
@@ -320,7 +320,7 @@ describe('ReportModal の振付シート表示', () => {
     const third = within(rows[2]);
     expect(third.getByText('#3')).toBeInTheDocument();
     expect(third.getByText('0:14')).toBeInTheDocument();
-    expect(third.getByText('男の左手×女の右手で CBL＋インサイドターン×1½')).toBeInTheDocument();
+    expect(third.getByText('男の左手×女の右手で CBL＋インサイドターン（1回転半）')).toBeInTheDocument();
     // 前の CBL で女性が右へ抜けた → この技は男が左から
     expect(third.getByTestId('start-pos')).toHaveTextContent('立ち位置：男が左');
     expect(within(rows[0]).getByTestId('start-pos')).toHaveTextContent('立ち位置：男が右');
@@ -361,10 +361,10 @@ describe('ReportModal の振付シート表示', () => {
     await waitFor(() => expect(third.getAllByRole('img')).toHaveLength(5));
     const imgs = third.getAllByRole('img');
     expect(imgs[0]).toHaveAttribute('src', `${BASE}/analysis-output/${JOB_ID}/out/move_frames/03_014.2_0.jpg`);
-    expect(imgs[4]).toHaveAttribute('alt', '#3 CBL＋インサイドターン×1½ 5/5コマ目');
+    expect(imgs[4]).toHaveAttribute('alt', '#3 CBL＋インサイドターン（1回転半） 5/5コマ目');
     expect(third.getByTestId('choreo-shots')).toBeInTheDocument();
     // 見どころのコマには拍と説明（画像に焼かず文字で）
-    expect(imgs[1]).toHaveAttribute('alt', '#3 CBL＋インサイドターン×1½ 2/5コマ目 5拍目 通過');
+    expect(imgs[1]).toHaveAttribute('alt', '#3 CBL＋インサイドターン（1回転半） 2/5コマ目 5拍目 通過');
     expect(third.getAllByTestId('shot-caption')).toHaveLength(1);
     expect(third.getByTestId('shot-caption')).toHaveTextContent('5通過');
     // 上から見た図（SVG は読み上げず、下の説明を読む）
@@ -381,7 +381,8 @@ describe('ReportModal の振付シート表示', () => {
       { ok: true, json: async () => ({ version: 1, complete: true, moves: [{ index: 0, start: 0, end: 5, url: '/x/01.jpg' }] }) },
     ];
     const fetchMock = vi.fn(async () => responses.shift() ?? responses[0]);
-    vi.stubGlobal('fetch', fetchMock);
+    // 3D の譜面（dance.json）を探す分は数えない。ここで見るのは写真の目録の読み直しだけ
+    vi.stubGlobal('fetch', (url: string) => (url.includes('/dance.json') ? Promise.resolve({ ok: false }) : fetchMock()));
     render(<ReportModal jobId={JOB_ID} videoTitle="テスト" baseUrl={BASE} onClose={() => {}} />);
     const rows = await screen.findAllByTestId('choreo-row');
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
@@ -401,9 +402,9 @@ describe('ReportModal の振付シート表示', () => {
     const rows = await screen.findAllByTestId('choreo-row');
     expect(screen.queryByText(/0\.5×/)).toBeNull();
     fireEvent.click(rows[2]);
-    expect(await screen.findByText('#3 CBL＋インサイドターン×1½（1-8）')).toBeInTheDocument();
+    expect(await screen.findByText('#3 CBL＋インサイドターン（1回転半）（1-8）')).toBeInTheDocument();
     expect(screen.getByText('0.5×')).toBeInTheDocument();
-    expect(rows[2]).toHaveAttribute('aria-label', '#3 CBL＋インサイドターン×1½ を再生');
+    expect(rows[2]).toHaveAttribute('aria-label', '#3 CBL＋インサイドターン（1回転半） を再生');
     // もう一度押すと閉じる
     fireEvent.click(rows[2]);
     await waitFor(() => expect(screen.queryByText('0.5×')).toBeNull());

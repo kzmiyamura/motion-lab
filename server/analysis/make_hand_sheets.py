@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import count_line as cl                        # noqa: E402
 import dance_track as dt                       # noqa: E402
 from make_flow_sheets import plan              # noqa: E402
 
@@ -80,10 +81,11 @@ def main(video, npz, tracks, out, count1, period, use=None):
             continue
         name = f"hand_{s // 16 + 1:02d}{'ab'[s // n % 2]}.jpg"
         z = img[s:s + n]
+        z += [np.zeros((SIZE, SIZE, 3), np.uint8)] * (n - len(z))           # カウントが無い動画の最後の 1 枚は、コマが半端に余る
         cv2.imwrite(os.path.join(out, name), np.vstack([np.hstack(z[:COLS]), np.hstack(z[COLS:])]), [cv2.IMWRITE_JPEG_QUALITY, 88])
         index.append({"file": name, "row": s // 16 + 1, "cells": [{"c": c[1].split()[0], "t": round(float(c[0]), 2)} for c in part]})
     with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as fh:
-        json.dump({"count1Sec": count1, "period8Sec": period, "sheets": index}, fh, ensure_ascii=False, indent=1)
+        json.dump({"count1Sec": count1, "period8Sec": period, "parts": cl.dump(count1, period), "sheets": index}, fh, ensure_ascii=False, indent=1)
     return index
 
 

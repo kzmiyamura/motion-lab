@@ -369,9 +369,9 @@ def flow_moments(mv, t0, t1, beat, series, crosses, turns, path=None):
     passes = [c for c in crosses if t0 <= c["t"] < t1]
     out = [(t0, named("スタート", t0), 0), (end, named("終わり", end), 3)]
     out += [(c["t"], f"女が{SIDE_JA[c['to']]}へ通る", 1) for c in passes]
-    if mv.get("entryMove") == "open_break" and beat:   # 6 のあたり（5 から始まる行の頭から 1 拍前後）
+    if mv.get("entryMove") == "open_break" and beat:   # 6 の拍の中で（踏んだ後もしばらく離れ続けるので、広げると「7」の写真になる）
         six = t0 + ((6 - start_count_of(mv)) % 8) * beat
-        t = pair_sides.widest(path, max(t0 + MIN_KEY_GAP, six - .5 * beat), min(six + 1.2 * beat, end))
+        t = pair_sides.widest(path, max(t0 + MIN_KEY_GAP, six - .5 * beat), min(six + .49 * beat, end))
         out += [(t, "オープンブレイク", 1)] if t else []
     for q in turns:
         a, b = max(q["t0"], t0), min(q["t1"], end)

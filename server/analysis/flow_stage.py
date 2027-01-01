@@ -2,15 +2,16 @@
 """
 解析の「続けて見る」段（jobWorker から FLOW_SHEETS=1 のときだけ）。
 
-1. foot_extract.py で細かい骨格を取る（out/foot.npz。あれば取り直さない）
+1. foot_extract.py で細かい骨格を取る（out/foot.npz。あれば取り直さない。前に同じ動画で取ったものが --foot-cache にあれば写す）
 2. scene で踊りの区間を決める（一時停止・編集の切れ目・頭に戻った後を外す）→ summary.danceSegments
 3. count_estimate で無音でも「1」を出す → summary.countEstimate（合格しなければ status="unknown"）
 4. make_flow_sheets で、踊りの区間の頭から終わりまでの続き写真を out/flow/ に書く。「1」が分かれば 5〜4 の 8 カウントごとにそろえる
 
-Usage: python flow_stage.py <video> <yolo_model> <measurements.json> [--foot=既にある foot.npz]
+Usage: python flow_stage.py <video> <yolo_model> <measurements.json> [--foot=既にある foot.npz] [--foot-cache=<動画ごとの置き場.npz>]
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -34,12 +35,26 @@ def sheet_count(summary, est):
     return one, period
 
 
-def main(video, model, meas, foot=None):
+def skeleton(video, model, foot, cache=None):
+    """細かい骨格を foot に用意する。同じ動画なら何度取っても同じなので、前に取ったもの（cache）があれば写すだけ（取り直すと数分〜十数分）。
+    取り方（foot_extract.py）を変えたときは、置き場 storage/foot を空にする"""
+    if os.path.exists(foot):
+        return
+    if cache and os.path.exists(cache) and os.path.getmtime(cache) >= os.path.getmtime(video):
+        shutil.copyfile(cache, foot)
+        return
+    subprocess.run([sys.executable, os.path.join(HERE, "foot_extract.py"), video, model, foot, "--low-priority"], check=True)
+    if cache:
+        os.makedirs(os.path.dirname(cache), exist_ok=True)
+        shutil.copyfile(foot, cache + ".tmp")
+        os.replace(cache + ".tmp", cache)
+
+
+def main(video, model, meas, foot=None, cache=None):
     out = os.path.dirname(os.path.abspath(meas))
     tracks = meas[:-len(".json")] + ".tracks.json"
     foot = foot or os.path.join(out, "foot.npz")
-    if not os.path.exists(foot):
-        subprocess.run([sys.executable, os.path.join(HERE, "foot_extract.py"), video, model, foot, "--low-priority"], check=True)
+    skeleton(video, model, foot, cache)
     import count_estimate
     import make_flow_sheets
     import scene
@@ -75,4 +90,4 @@ def main(video, model, meas, foot=None):
 if __name__ == "__main__":
     a = [x for x in sys.argv[1:] if not x.startswith("--")]
     o = dict(x[2:].split("=", 1) for x in sys.argv[1:] if x.startswith("--"))
-    main(*a[:3], foot=o.get("foot"))
+    main(*a[:3], foot=o.get("foot"), cache=o.get("foot-cache"))

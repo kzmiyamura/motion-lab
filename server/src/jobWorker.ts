@@ -305,7 +305,8 @@ export async function runJob(job: AnalysisJobRow): Promise<void> {
     // 技の候補の前後だけでなく、頭から終わりまでの続き写真を作る。無音でも足と技から「1」を出す。失敗しても従来の材料だけで続ける
     if (preset.stages.flowSheets && FLOW_SHEETS && existsSync(ctx.measurementsPath)) {
       try {
-        await runPython([path.resolve(__dirname, '../analysis/flow_stage.py'), ctx.videoPath, ctx.modelPath, ctx.measurementsPath], signal);
+        await runPython([path.resolve(__dirname, '../analysis/flow_stage.py'), ctx.videoPath, ctx.modelPath, ctx.measurementsPath,
+          `--foot-cache=${path.resolve(__dirname, '../storage/foot', `${job.video_id}.npz`)}`], signal);
       } catch (e) {
         if (signal.aborted) throw e;
         rmSync(path.join(outDir, 'flow'), { recursive: true, force: true });

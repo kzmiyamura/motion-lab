@@ -2,9 +2,11 @@
 """make_flow_sheets のコマ割りと flow_stage のカウントの選び方の確認（動画は使わない）: python test_flow_sheets.py"""
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from flow_stage import sheet_count    # noqa: E402
+import flow_stage                     # noqa: E402
+from flow_stage import sheet_count, skeleton    # noqa: E402
 from make_flow_sheets import plan     # noqa: E402
 
 # カウントあり: 5 から始まる 16 コマずつ。区間の外（一時停止・頭に戻った後）は空
@@ -31,4 +33,26 @@ assert sheet_count({}, est) == (3.65, 2.68)
 assert sheet_count({"manualPhase": {"sec": 3.5}}, est) == (.82, 2.68)
 assert sheet_count({"manualPhase": {"sec": 3.0}}, est) == (None, None)
 assert sheet_count({}, {"count1Sec": None, "period8Sec": None}) == (None, None)
+# 細かい骨格: 同じ動画の分が置き場にあれば写す。動画の方が新しければ使わず取り直し、置き場も新しくする
+with tempfile.TemporaryDirectory() as d:
+    video, cache, foot = (os.path.join(d, n) for n in ("v.mp4", "cache/v.npz", "foot.npz"))
+    calls = []
+
+    def fake(cmd, check):
+        calls.append(cmd)
+        open(cmd[4], "w").write("new")
+    real, flow_stage.subprocess.run = flow_stage.subprocess.run, fake
+    try:
+        open(video, "w").write("v")
+        skeleton(video, "m", foot, cache)
+        assert len(calls) == 1 and open(cache).read() == "new"
+        os.remove(foot)
+        skeleton(video, "m", foot, cache)
+        assert len(calls) == 1 and open(foot).read() == "new"
+        os.remove(foot)
+        os.utime(cache, (1, 1))
+        skeleton(video, "m", foot, cache)
+        assert len(calls) == 2
+    finally:
+        flow_stage.subprocess.run = real
 print("test_flow_sheets: OK")

@@ -9,6 +9,7 @@
  *   - 前回の自動再解析から2時間以上経っている
  *   - 解析ジョブ（queued/running）・回転解析が動いていない
  *   - 空き物理メモリが 1.5GB 以上ある
+ * そのコミットの後に、対象の動画がもう解析されていたら（手動の再解析など）、二度読ませずに済んだことにする。
  * 条件を満たさなければ lastSkipReason に理由を残して次の周期でやり直す。
  *
  * jobWorker.ts / claudeRunner.ts / presets.ts はサーバー起動時に読み込まれるので、
@@ -122,6 +123,13 @@ function hasPairSpec(folderId) {
   return !!front && /^preset:\s*salsa-pair\s*$/m.test(front[1]);
 }
 
+/** since（ms）より後に作られた、この動画の解析（失敗したものは除く）の ID。無ければ null */
+function analyzedSince(db, videoId, since) {
+  const r = db.prepare("SELECT id FROM analysis_jobs WHERE video_id = ? AND created_at > ? AND status IN ('queued', 'running', 'done') ORDER BY created_at DESC LIMIT 1")
+    .get(videoId, new Date(since).toISOString());
+  return r?.id ?? null;
+}
+
 /** 指示書付きフォルダに入った ready 動画のうち、最も新しくアップロードされたもの */
 function latestTargetVideo(db) {
   const rows = db.prepare(
@@ -192,15 +200,21 @@ async function tick() {
   if (free < MIN_FREE_MEM) return skip(`空きメモリ不足（${(free / 1024 ** 3).toFixed(2)}GB < 1.5GB）`);
 
   const db = openDb();
-  let target;
+  let target, already;
   try {
     const busy = busyReason(db);
     if (busy) return skip(busy);
     target = latestTargetVideo(db);
+    already = target && analyzedSince(db, target.id, head.time);
   } finally {
     db.close();
   }
   if (!target) return skip('指示書付きフォルダに ready の動画が無い');
+  if (already) {   // 人が（または別の道具が）このコミットの後にもう解析した。同じ動画を二度読ませない
+    writeState({ ...state, lastAnalyzedCommit: head.hash, lastSkipReason: null });
+    log(`already analyzed: commit=${head.hash.slice(0, 8)} video=${target.id.slice(0, 8)} job=${already}`);
+    return;
+  }
 
   // サーバーが読み込み済みのコードより新しい jobWorker/claudeRunner/presets があれば再起動
   const serverCode = latestCommit(SERVER_LOADED_PATHSPECS);

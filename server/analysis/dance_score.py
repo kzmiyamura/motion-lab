@@ -26,6 +26,7 @@ import dance_solid          # noqa: E402
 import dance_track as dt     # noqa: E402
 
 UPARM, FOREARM, SHO_DX, SHO_DY, TORSO_R = .28, .27, .185, .40, .135      # rigDims.ts と同じ
+BEHIND = .15                                                              # 隠れている人は、少なくともこれだけ後ろ [m]
 HIP_Y = (1.01, 1.0)                                                       # 腰の高さ（男, 女）。軸足の膝がほぼ伸びる高さ
 ELB = (7, 8)
 STANCE = .11                                                              # 足の横幅（体の真ん中から）
@@ -181,6 +182,7 @@ def depth(r, S, target, seen, link, touch):
     gap = np.hypot(dx[:, None], grid[None])
     cost += 2 * np.minimum(np.maximum(0, gap - np.maximum(far, np.abs(dx))[:, None]) / .05, 8)
     cost += np.minimum(np.maximum(0, NEAR - gap) / .05, 8)
+    cost += 3 * np.minimum(np.maximum(0, BEHIND - r["front"][:, None] * grid[None]) / .05, 8) * (r["front"] != 0)[:, None]      # 隠れている人は後ろ
     D, back = cost[0], []
     move = .5 * np.abs(grid[:, None] - grid[None]) / .05
     move[np.abs(grid[:, None] - grid[None]) > .151] = 1e6

@@ -41,6 +41,7 @@ LINKS = ("LL", "LR", "RL", "RR")                       # 男の手, 女の手
 HOLDS = [(), (0,), (1,), (2,), (3,), (1, 2), (0, 3)]   # なし / 片手 4 通り / 両手 / 両手の交差
 HOLD_NAMES = ["none", "LL", "LR", "RL", "RR", "double", "cross"]
 SWITCH = 14.0                  # 手の組み替えの罰
+HIDDEN = .2                   # 2 人の信頼度がこれだけ違えば、低い方は後ろに隠れている
 ROLL_WIN = 1.5                 # カメラの傾きを見る幅（前後の秒）
 STILL = 0.45                   # 足首がこれより遅ければ踏んでいる [m/s]
 NECK = np.radians(np.arange(-82.5, 83, 7.5))           # 顔は体からこの範囲で回る
@@ -413,6 +414,14 @@ def foot_depth(g, T, P, w, M, p, floor):
     return np.clip(_smooth(z, .08), -Z_MAX, Z_MAX), np.clip(den / .4, 0, 1)
 
 
+def in_front(g, T, P, x):
+    """重なっている間、どちらがカメラの手前か（+1 = 女性、-1 = 男性、0 = 分からない）。後ろの人は前の人に隠れて、骨格が無いか信頼度が下がる。
+    足の高さで前後が測れているコマと比べると、14 本で 99〜100% 一致した（差 .2 以上のとき）"""
+    c = np.nan_to_num(P[:, :, L_SHO:, 2])[:, :, [0, 1, 2, 3, 6, 7, 8, 9, 10, 11]].mean(2)
+    d = _smooth(np.interp(g, T, c[:, 1] - c[:, 0]), .1)
+    return np.where((np.abs(d) > HIDDEN) & (np.abs(x[:, 1] - x[:, 0]) < .35), np.sign(d), 0)
+
+
 def track(npz, tracks, use=None, hints=None):
     """hints = {0: [(から, まで, ±1)], 1: [...]}（0 = 男、1 = 女）"""
     T, P, W, (lo, hi) = people(npz, tracks, use)
@@ -450,7 +459,7 @@ def track(npz, tracks, use=None, hints=None):
     h, d = holds(T, P, M * _scale(W))
     mid = float(np.median(x))
     step = [[[(a, b, sx - mid, sz) for a, b, sx, sz in f] for f in who] for who in step]
-    return {"t": g, "x": x - mid, "z": z, "dz": dz, "sureZ": np.stack(sure_z, 1), "step": step, "yaw": np.stack(yaw, 1), "head": np.stack(head, 1), "miss": np.stack(miss, 1), "hold": h[np.clip(np.searchsorted(T, g), 0, len(T) - 1)],
+    return {"t": g, "x": x - mid, "z": z, "dz": dz, "sureZ": np.stack(sure_z, 1), "front": in_front(g, T, P, x), "step": step, "yaw": np.stack(yaw, 1), "head": np.stack(head, 1), "miss": np.stack(miss, 1), "hold": h[np.clip(np.searchsorted(T, g), 0, len(T) - 1)],
             "pxPerM": M, "mid": mid, "floor": floor, "range": (lo, hi), "_T": T, "_P": P, "_w": w, "_d": d}
 
 

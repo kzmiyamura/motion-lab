@@ -75,6 +75,7 @@ def made(dirname):
                 q[9 if who == 0 else 10] = hold
             k = np.stack([W / 2 + q[:, 0] * M, FLOOR - q[:, 1] * M + q[:, 2] * dt.SLOPE * M, np.full(17, .9)], 1)
             k[:, :2] += rng.normal(0, 1.5, (17, 2))
+            k[5:, 2] -= .04 * np.clip((z - q[5:, 2]) / .2, 0, 1)      # 体の奥側の関節は少し見えにくい
             facing = np.cos(yaw)
             if facing < -.2:                        # 背中を向けた人は顔が写らない
                 k[[0, 1, 2], 2] = .05
@@ -97,6 +98,9 @@ def made(dirname):
         json.dump({"leaderPid": 0, "frames": frames}, fh)
     return npz, tr
 
+
+# 左右の見えやすさに差が無い動画では、体の左右の手がかりは使わない（「正面」とは数えない）
+assert np.isnan(dt.body_side(np.full((9, 17, 3), .9))).all()
 
 with tempfile.TemporaryDirectory() as tmp:
     npz, tr = made(tmp)

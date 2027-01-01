@@ -73,13 +73,14 @@ export function claudeSlimArgs(tools: string[]): string[] {
   ];
 }
 
-export type ClaudeKind = 'main' | 'anchor' | 'turnJudge' | 'hands';
+export type ClaudeKind = 'main' | 'anchor' | 'turnJudge' | 'hands' | 'final';
 
 const MODEL_ENV: Record<ClaudeKind, string> = {
   main: 'CLAUDE_MODEL_MAIN',
   anchor: 'CLAUDE_MODEL_ANCHOR',
   turnJudge: 'CLAUDE_MODEL_TURNJUDGE',
   hands: 'CLAUDE_MODEL_HANDS',
+  final: 'CLAUDE_MODEL_FINAL',
 };
 
 /** 動画を読む全部の段の既定（2027-01-01 ユーザー指定「Sonnet は使わない。Opus 5.6 の effort max」）。速さや消費を理由に下げない */
@@ -164,7 +165,7 @@ export function stageFlatDir(srcDir: string, label: string, root?: string): stri
 }
 
 /** 本解析で Claude に見せる out/ の中身。動画・コマ画像・原盤（tracks・細かい骨格）・別の段が読む写真（hands）は見せない */
-const OUT_SKIP_DIRS = new Set(['report_frames', 'move_frames', 'anchor', 'turn_judge', 'hands']);
+const OUT_SKIP_DIRS = new Set(['report_frames', 'move_frames', 'anchor', 'turn_judge', 'hands', 'check']);
 
 export function stageJobDir(jobDir: string, root?: string): string {
   const dst = makeWorkdir(path.basename(jobDir), root);
@@ -290,8 +291,14 @@ export function listFlowSheets(workDir: string): string[] {
   return existsSync(d) ? readdirSync(d).filter(f => /^flow_\d+\.jpg$/i.test(f)).sort() : [];
 }
 
-/** 続き写真があるジョブだけに付ける指示（prompts/flow-reading.md + result.json への書き方） */
-export function flowSection(sheets: string[], guide: string, segments: [number, number][] = []): string {
+/** 測った動きの記録（motion_facts.py record。だれが・いつ・どちらへ・何回転、女性がどちら側を通ったか）。無ければ空 */
+export function motionRecord(workDir: string): string {
+  const f = path.join(workDir, 'out', 'flow', 'motion.md');
+  return existsSync(f) ? readFileSync(f, 'utf-8').trim() : '';
+}
+
+/** 続き写真があるジョブだけに付ける指示（prompts/flow-reading.md + 測った動きの記録 + result.json への書き方） */
+export function flowSection(sheets: string[], guide: string, segments: [number, number][] = [], motion = ''): string {
   return [
     '# 続き写真の読み方（このジョブへの追加指示。上の説明と食い違う所はこちらを優先する）',
     '',
@@ -303,11 +310,19 @@ export function flowSection(sheets: string[], guide: string, segments: [number, 
     '## 材料の使い分け',
     '',
     '- **誰が何をしたか・並び方・入り方・手のつながり・どこで技が変わるか**は続き写真で決める。計測の技の候補（events）に引きずられない。候補が無い所にも技はある',
-    '- **回る向きと回転数**は続き写真だけで決めない（半拍おきなので読み違えた例がある）。ターンごとに `out/keyframes/` のストリップ（0.1 秒刻み）を読み、計測の `spin` と照らす。ストリップと `spin` が同じなら、続き写真の印象よりそちらを採る',
-    '- 計測が女性のターンとした所は、ストリップで顔→背中→顔と 1 周していないと確かめられたときだけ外す。写真が小さくて分からないだけなら、ターンとして残して自信を下げる',
+    ...(motion ? [
+      '- **だれが・いつ・どちらへ・何回転したか、女性が男性のどちら側を通ったか**は、下の「測った動きの記録」に合わせる。全コマの骨格を通して測ったもので、写真を目で追うより確か' +
+        '（答えの分かっているターン 38 回で、向きは全部合っていた。回転数は ±½ の誤差がある）。digest の `events`・`spin` より優先する',
+      '- **`out/keyframes/` の写真は開かない**（記録の方が確か）。見るのは続き写真だけ。記録と続き写真が食い違って見えたら、記録を採って自信を下げる',
+      '- 記録にある動きは、どの行かに必ず書く。書いていない動きが残ったら読み落とし。通り抜けるときの向き直り（½〜¾）はターンと書かない',
+    ] : [
+      '- **回る向きと回転数**は続き写真だけで決めない（半拍おきなので読み違えた例がある）。ターンごとに `out/keyframes/` のストリップ（0.1 秒刻み）を読み、計測の `spin` と照らす。ストリップと `spin` が同じなら、続き写真の印象よりそちらを採る',
+      '- 計測が女性のターンとした所は、ストリップで顔→背中→顔と 1 周していないと確かめられたときだけ外す。写真が小さくて分からないだけなら、ターンとして残して自信を下げる',
+    ]),
     '- 写真のカウントは計算で出したもの。自分で数え直して変えない。カウントの無い写真なら、本文にもカウントの数字を書かない',
     '- 動画が頭に戻って同じ映像が繰り返す所、題字、録画の操作画面は行にしない',
     '',
+    ...(motion ? ['## 測った動きの記録（向きは本人から見た左・右）', '', motion, ''] : []),
     '## result.json への書き方',
     '',
     '- カウントのある写真では、行は 8 カウントごとに 1 つ。`start` は**その 8 カウントの「1」の秒**（写真の下の段の左端）。同じ技が続いても 8 カウントごとに行を分ける',
@@ -590,7 +605,7 @@ export function runClaude(jobDir: string, specMarkdown: string, signal: AbortSig
     files: listWorkdirFiles(workDir),
     readAllImages: readAll,
     imageCount,
-    flow: flowSheets.length ? flowSection(flowSheets, readFileSync(path.resolve(__dirname, '../prompts/flow-reading.md'), 'utf-8'), flowSegments(workDir)) : undefined,
+    flow: flowSheets.length ? flowSection(flowSheets, readFileSync(path.resolve(__dirname, '../prompts/flow-reading.md'), 'utf-8'), flowSegments(workDir), motionRecord(workDir)) : undefined,
   });
 
   return new Promise((resolve, reject) => {

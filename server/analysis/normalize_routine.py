@@ -1873,6 +1873,7 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
     if not isinstance(raw, list) or not raw:
         return result
     moves = [dict(m) for m in raw if isinstance(m, dict) and _num(m.get("start")) and m["start"] >= 0]
+    checked = routine.get("checked") is True   # 測った動き・手の読み取りと突き合わせ済みの行（finalReader.ts）。名前・手・回転数を計測や型で書き換えない
     moves.sort(key=lambda m: m["start"])
     if not moves:
         return result
@@ -1991,10 +1992,10 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
             r = (mv.get("turn") or {}).get("rotations")   # 流れで数えた回数は削らない（文の「2回半」と技名が食い違う）
             turn["rotations"] = round_half(r) if _num(r) and 0 < r <= 4 else turn.get("rotations")
         mv["turn"] = turn
-        if capped:
+        if capped and not checked:
             c = mv.get("confidence")
             mv["confidence"] = min(c, LOW_CONF) if _num(c) else LOW_CONF
-        mv["name"] = short_name(mv.get("name"), mv.get("move"))
+        mv["name"] = mv["name"].strip(" ?？") if checked and isinstance(mv.get("name"), str) and mv["name"].strip(" ?？") else short_name(mv.get("name"), mv.get("move"))
         out.append(mv)
 
     # 立ち位置（女性が画面の左右どちらで始まりどちらで終わるか）を tracks.json から付け、
@@ -2017,7 +2018,9 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
                 out[k - 1]["sides"]["swapAt"] = out[k - 1]["sides"]["swapAt"] + early
                 mv["swapEarly"] = early
         t1 = out[k + 1]["start"] if k + 1 < len(out) else t0 + mv["counts"] * beat
-        if final_starts and len(final_starts) == len(out) and all(_num(x) for x in final_starts):
+        if checked:
+            pass   # 手は拡大写真から読んである
+        elif final_starts and len(final_starts) == len(out) and all(_num(x) for x in final_starts):
             fcount = mv.get("counts") or 8
             apply_lead_in_hold(mv, summary, final_starts[k],
                                final_starts[k + 1] if k + 1 < len(out) else final_starts[k] + fcount * beat)
@@ -2045,7 +2048,8 @@ def _normalize(result, summary, duration=None, default_timing=None, tracks=None,
             mv["directionCheck"] = flip
             mark_uncertain(mv)
         # 手が分からない女性のターンは、男が上げた手から普通のつなぎを推す（「?」は付けない）
-        infer_hold(mv, summary, t0, t1, w0, w1)
+        if not checked:
+            infer_hold(mv, summary, t0, t1, w0, w1)
         fix = None if seen else check_pass(mv, cv_pass_side(summary, t0, t1))
         if fix:
             mv["passCheck"] = fix

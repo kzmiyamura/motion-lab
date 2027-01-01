@@ -36,7 +36,7 @@ test('buildClaudeArgs: main は safe-mode・strict-mcp・ツール限定つき',
 });
 
 test('buildClaudeArgs: anchor / turnJudge / hands は Read だけ', () => {
-  for (const kind of ['anchor', 'turnJudge', 'hands'] as const) {
+  for (const kind of ['anchor', 'turnJudge', 'hands', 'final'] as const) {
     const a = buildClaudeArgs(kind, '10');
     assert.equal(a[a.indexOf('--allowedTools') + 1], 'Read');
     assert.equal(a[a.indexOf('--tools') + 1], 'Read');
@@ -67,7 +67,7 @@ test('claudeEnv: 別のセッションの印は渡さず、ログインとこち
 });
 
 test('effortForStep: どの段も既定は max。段ごとの環境変数の正しい値だけ効く', () => {
-  for (const kind of ['main', 'anchor', 'turnJudge', 'hands'] as const) assert.equal(effortForStep(kind, {}), 'max');
+  for (const kind of ['main', 'anchor', 'turnJudge', 'hands', 'final'] as const) assert.equal(effortForStep(kind, {}), 'max');
   assert.equal(effortForStep('main', { CLAUDE_EFFORT_MAIN: ' Medium ' }), 'medium');
   assert.equal(effortForStep('main', { CLAUDE_EFFORT_MAIN: 'turbo' }), 'max');
   assert.equal(effortForStep('anchor', { CLAUDE_EFFORT_MAIN: 'low' }), 'max');
@@ -98,6 +98,8 @@ test('続き写真があるときだけ、読み方と story の指示が spec �
   assert.ok(!buildRunnerPrompt('BASE', 'SPEC', info).includes('続き写真'));
   assert.ok(flowSection(['flow_01.jpg'], 'GUIDE', [[0.46, 24.14]]).includes('踊りは 0.5〜24.1 秒。'));
   assert.ok(!flowSection(['flow_01.jpg'], 'GUIDE').includes('踊りは '));
+  const m = flowSection(['flow_01.jpg'], 'GUIDE', [], '- T1 女性が右へ 1 回転');   // 測った動きがあれば、それを土台にしてストリップは見ない
+  assert.ok(m.includes('- T1 女性が右へ 1 回転') && m.includes('写真は開かない') && !m.includes('ストリップ（0.1 秒刻み）を読み'));
 });
 
 test('buildRunnerPrompt: readAllImages で全部読む指示と枚数・seen の注意が入る', () => {

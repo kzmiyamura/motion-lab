@@ -1,9 +1,8 @@
-import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildClaudeArgs, claudeEnv, modelForStep, removeWorkdir, stageFlatDir } from './claudeRunner.js';
-import { recordClaudeUsageFromStdout } from './claudeUsage.js';
+import { askClaude, inParallel, splitEven } from './claudeAsk.js';
+import { makeWorkdir } from './claudeRunner.js';
 
 /**
  * 手のつなぎの読み取り。make_hand_sheets.py が作る手元の大きな写真（半拍ごと）を Claude に見せ、
@@ -11,7 +10,6 @@ import { recordClaudeUsageFromStdout } from './claudeUsage.js';
  * 骨格の手首だけで決めると、体の陰に入った瞬間に「離した」ことになるため（3D で手が離れる）
  */
 const PROMPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../prompts/hand-reading.md');
-const CLAUDE_BIN = process.env.CLAUDE_BIN ?? 'claude';
 
 export type HandCell = { t: number; links: string[]; touch: string[]; sure: number };
 type Sheet = { file: string; row: number; cells: { c: string; t: number }[] };
@@ -45,31 +43,28 @@ export function parseHands(text: string): HandCell[] {
   return out.sort((x, y) => x.t - y.t);
 }
 
+/** 1 回に読ませる写真の枚数と、同時に読ませる本数（1 枚 = 4 カウント。全部を 1 回で読ませると、長い動画は終わらず後ろほど粗くなる） */
+const SHEETS = 10, PARALLEL = 2;
+
 /** sheetDir = make_hand_sheets.py の出力（<jobDir>/out/hands の hand_*.jpg と index.json） */
-export function readHands(sheetDir: string, signal: AbortSignal): Promise<{ hands: HandCell[]; raw: string }> {
-  const index = JSON.parse(readFileSync(path.join(sheetDir, 'index.json'), 'utf-8')) as { sheets: Sheet[] };
-  const list = index.sheets.map(s => `- \`${s.file}\`: ${s.cells[0].t}〜${s.cells[s.cells.length - 1].t} 秒（${s.cells.length} コマ）`).join('\n');
-  const prompt = `${readFileSync(PROMPT, 'utf-8')}\n## 画像の一覧（${index.sheets.length} 枚）\n\n${list}\n`;
-  const workDir = stageFlatDir(sheetDir, 'hands');
-  const model = modelForStep('hands'), outDir = path.dirname(path.resolve(sheetDir));
-  return new Promise((resolve, reject) => {
-    const proc = spawn(CLAUDE_BIN, buildClaudeArgs('hands', String(index.sheets.length + 20), model), {
-      cwd: workDir, env: claudeEnv(), signal, shell: process.platform === 'win32',
-    });
-    let stdout = '', stderr = '';
-    proc.stdout.on('data', d => { stdout += d.toString(); });
-    proc.stderr.on('data', d => { stderr += d.toString(); });
-    proc.stdin.on('error', () => { /* noop */ });
-    proc.stdin.write(prompt);
-    proc.stdin.end();
-    proc.on('error', e => { removeWorkdir(workDir); reject(e); });
-    proc.on('exit', code => {
-      removeWorkdir(workDir);
-      recordClaudeUsageFromStdout(outDir, path.basename(path.dirname(outDir)), 'hands', stdout, model);
-      let text = '';
-      try { text = (JSON.parse(stdout) as { result?: string }).result ?? ''; } catch { /* 途中で切れた */ }
-      if (code !== 0 && !text) return reject(new Error(`手の読み取りに失敗 (${code}): ${stderr.slice(-300)}`));
-      resolve({ hands: parseHands(text), raw: text });
-    });
-  });
+export async function readHands(sheetDir: string, signal: AbortSignal): Promise<{ hands: HandCell[]; raw: string }> {
+  const sheets = (JSON.parse(readFileSync(path.join(sheetDir, 'index.json'), 'utf-8')) as { sheets: Sheet[] }).sheets;
+  const parts = splitEven(sheets, SHEETS), base = readFileSync(PROMPT, 'utf-8'), outDir = path.dirname(path.resolve(sheetDir));
+  const got = await inParallel(parts.map((part, k) => async () => {
+    const before = k ? parts[k - 1][parts[k - 1].length - 1] : null;       // 手は前から続いているので、直前の 1 枚も見せる
+    const show = before ? [before, ...part] : part, workDir = makeWorkdir('hands');
+    for (const s of show) copyFileSync(path.join(sheetDir, s.file), path.join(workDir, s.file));
+    const list = show.map(s => `- \`${s.file}\`: ${s.cells[0].t}〜${s.cells[s.cells.length - 1].t} 秒（${s.cells.length} コマ）`).join('\n');
+    const note = before ? `\n最初の \`${before.file}\` は、手がどうつながって始まるかを見るための 1 枚。答えには入れない。\n` : '';
+    return askClaude('hands', workDir, `${base}\n## 画像の一覧（${show.length} 枚）\n\n${list}\n${note}`, show.length + 20, outDir, signal);
+  }), PARALLEL);
+  const bad = got.filter((g): g is Error => g instanceof Error);
+  if (bad.length === got.length) throw bad[0];
+  for (const e of bad) console.warn(`[handReader] 一部を読めなかった: ${e.message.slice(-300)}`);
+  return { hands: joinHands(got.map(g => (g instanceof Error ? [] : parseHands(g))), parts.map(p => p[0].cells[0].t)), raw: got.map(String).join('\n') };
+}
+
+/** 分けて読んだ答えをつなぐ。starts = それぞれの受け持ちの始まり（参考に見せた前の 1 枚ぶんは捨てる） */
+export function joinHands(parts: HandCell[][], starts: number[]): HandCell[] {
+  return parts.flatMap((p, k) => p.filter(h => (k === 0 || h.t >= starts[k] - 0.01) && (k + 1 >= parts.length || h.t < starts[k + 1] - 0.01)));
 }

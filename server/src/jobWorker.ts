@@ -23,6 +23,7 @@ import { PRESETS, type JobContext } from './presets.js';
 import { runClaude, runClaudeAnchorReport, ClaudeAuthError, ClaudeRateLimitError, READ_MODEL } from './claudeRunner.js';
 import { judgeTurns } from './turnJudge.js';
 import { startHandReading, writeDanceScore } from './danceScore.js';
+import { finalReading, writeFinalReport } from './finalReader.js';
 import { segmentFinishNote } from './segmentFinish.js';
 import { writeHandLeadIn } from './handLeadIn.js';
 import { claudeFraction, clearJobProgress, parseProgressLine, setJobProgress } from './jobProgress.js';
@@ -152,7 +153,8 @@ function finishWeakSegments(jobId: string, signal: AbortSignal): Promise<boolean
 
 export async function runJob(job: AnalysisJobRow): Promise<void> {
   console.log(`[jobWorker] running job ${job.id} (video=${job.video_id}, preset=${job.preset})`);
-  const signal = AbortSignal.timeout(JOB_TIMEOUT_MS);
+  // 長い動画は読み取りも長くかかる（1 秒の動画に 75 秒まで待つ。既定より短くはしない）
+  const signal = AbortSignal.timeout(Math.max(JOB_TIMEOUT_MS, (getVideo(job.video_id)?.duration_sec ?? 0) * 75_000));
 
   // 1. preset 解決
   const preset = PRESETS[job.preset];
@@ -340,7 +342,12 @@ export async function runJob(job: AnalysisJobRow): Promise<void> {
       });
       let normalized: string | null = null;
       let rawResult = r.resultJson;
+      let bodyMd = r.reportMd;
       let finishNote = '';
+      // 仕上げ: 測った動き・手の読み取り・本文を 1 枚の表で突き合わせて、行を書き直す
+      await hands;
+      const finished = dance && !!rawResult && await finalReading(ctx.measurementsPath, runPython, signal);
+      if (finished) rawResult = readFileSync(path.join(outDir, 'result.json'), 'utf-8');
       if (rawResult && process.env.SEGMENT_FINISH === '1' && await finishWeakSegments(job.id, signal)) {
         rawResult = readFileSync(path.join(jobDirOf(job.id), 'out', 'result.json'), 'utf-8');
         finishNote = segmentFinishNote(path.join(jobDirOf(job.id), 'out', 'finish-summary.json'));
@@ -348,14 +355,12 @@ export async function runJob(job: AnalysisJobRow): Promise<void> {
       if (r.resultJson) {
         setJobProgress(job.id, 'moveFrames');
         if (preset.stages.normalizeRoutine) normalized = await normalizeRoutine(job.id, ctx, signal, preset.defaultOnBeat);
+        if (finished) bodyMd = await writeFinalReport(ctx.measurementsPath, runPython, signal) ?? bodyMd;
         if (preset.stages.moveFrames) await makeMoveFrames(job.id, ctx, signal);
       }
-      if (hands) {
-        await hands;
-        await writeDanceScore(ctx.measurementsPath, runPython, signal);
-      }
+      if (dance) await writeDanceScore(ctx.measurementsPath, runPython, signal);
       setJobProgress(job.id, 'report');
-      const reportBody = preset.stages.sceneFrames ? await withSceneFrames(job.id, ctx, r.reportMd, signal) : r.reportMd;
+      const reportBody = preset.stages.sceneFrames ? await withSceneFrames(job.id, ctx, bodyMd, signal) : bodyMd;
       const reportMd = reportBody + finishNote + debugVideoSection(job.id);
       const resultJson = normalized ?? rawResult
         ?? JSON.stringify({ pipeline: 'p2-claude', preset: job.preset, note: 'result.json 未生成（report.md のみ）' });

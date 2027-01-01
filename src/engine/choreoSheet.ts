@@ -406,7 +406,9 @@ export function parseChoreoSheet(resultJson: string | null): ChoreoSheetData | n
     const unsure = isUncertain(m, rawName) || hands.conflict;
     const maybe = story.length > 0 && unsure ? 'たぶん ' : '';
     // 入り方が分かっていれば手の状態より先に言う（「オープンブレイクからの逆CBL」。手の状態は下の手の欄に出る）
-    const openBreak = (m as { entryMove?: unknown }).entryMove === 'open_break';
+    const entry = (m as { entryMove?: unknown }).entryMove, openBreak = entry === 'open_break';
+    // 前の技の手で始まっても、組んでから通す行は「クローズドで CBL」（「左手同士で CBL」だと、左手をつないだまま通したように読める）
+    const startHand = hands.start === 'none' ? null : entry === 'closed' ? 'closed' : hands.start;
     const spoken = (openBreak ? 'オープンブレイクからの' : '') + spokenName(rawName.replace(/\s*[?？]$/, ''));
     const facing = (m as { facing?: { start?: unknown; end?: unknown } | null }).facing;
     const facing0 = facingWord(facing?.start), facing1 = facing?.end === 'face' ? null : facingWord(facing?.end);
@@ -431,7 +433,7 @@ export function parseChoreoSheet(resultJson: string | null): ChoreoSheetData | n
       ...(provisional ? { countUnknown: true } : {}),
       name: plain?.move ?? (story.length ? spoken : name),
       title: plain?.move ?? (!story.length ? (openBreak ? 'オープンブレイクからの ' : '') + titleWithHand(name, m.move, hands.start)
-        : maybe + (openBreak ? spoken : titleWithHand(spoken, m.move, hands.start === 'none' ? null : hands.start))),
+        : maybe + (openBreak ? spoken : titleWithHand(spoken, m.move, startHand))),
       endHand: endHand && facing1 ? `${endHand}（${facing1}）` : endHand,
       ...(plain ? { plainHands: plain.hands } : {}),
       ...(story.length ? { story } : {}),

@@ -4,7 +4,8 @@
 
 1. foot_extract.py で細かい骨格を取る（out/foot.npz。あれば取り直さない。前に同じ動画で取ったものが --foot-cache にあれば写す）
 2. scene で踊りの区間を決める（一時停止・編集の切れ目・頭に戻った後を外す）→ summary.danceSegments
-3. dance_track で全コマを通した 2 人の動きを作る → summary.danceTurns / dancePath
+3. dance_track で全コマを通した 2 人の動きを作る → summary.danceTurns / dancePath / dancePasses。
+   読み取りの Claude に渡す「測った動きの記録」は out/flow/motion.md（motion_facts.record）
 4. count_estimate で無音でも「1」を出す → summary.countEstimate（合格しなければ status="unknown"）。
    人が確かめた「1」（--counts の置き場）があればそちらを使い、音から決めた「1」と食い違えば音の方を直す（settle_count）
 5. make_flow_sheets で、踊りの区間の頭から終わりまでの続き写真を out/flow/ に書く。「1」が分かれば 5〜4 の 8 カウントごとにそろえる
@@ -112,6 +113,7 @@ def main(video, model, meas, foot=None, cache=None, counts=None):
     skeleton(video, model, foot, cache)
     import count_estimate
     import make_flow_sheets
+    import motion_facts
     import normalize_routine as nr
     import scene
     sc = scene.load(video, os.path.join(out, "scene.npz"))
@@ -126,6 +128,7 @@ def main(video, model, meas, foot=None, cache=None, counts=None):
         runs = [dance_track.track(foot, tracks, g) for g in segs or [None]]
         s["danceTurns"] = [q for r in runs for q in dance_track.turn_list(r)]
         s["dancePath"] = [dance_track.path_list(r) for r in runs]
+        s["dancePasses"] = [q for r in runs for q in motion_facts.passes(r)]
     except Exception as e:
         print(f"dance turns failed: {e}", file=sys.stderr)
     main_seg = scene.main_segment(sc)
@@ -147,6 +150,9 @@ def main(video, model, meas, foot=None, cache=None, counts=None):
         json.dump(data, f, ensure_ascii=False)
     os.replace(tmp, meas)
     sheets = make_flow_sheets.main(video, foot, tracks, os.path.join(out, "flow"), one, period, segs or None)
+    if s.get("danceTurns") is not None and s.get("dancePasses") is not None:   # 読み取りの Claude に渡す「測った動きの記録」
+        with open(os.path.join(out, "flow", "motion.md"), "w", encoding="utf-8") as f:
+            f.write(motion_facts.record(s, one, period))
     print(f"flow: dance={s['danceSegments']} count={est['status']} 1={one} period={period} sheets={len(sheets)}", flush=True)
 
 

@@ -9,8 +9,8 @@
 
 - 左右の位置   : 写真が正しいので、腰の位置をそのまま使う（カメラの揺れ・パン・ズームは背景の動きで差し引く）
 - 奥行き       : 足の着いた高さの差（手前の人ほど足が画面の下に来る）
-- 体の向き     : 肩の左右差（正面 +・背中 -）、腰の左右差、鼻のずれ、見えている耳。1 コマずつでは前後や左右を
-                 取り違えるので、全コマを通して一番つじつまの合う回り方を 1 本選ぶ（動的計画法）
+- 体の向き     : 肩の左右差（正面 +・背中 -）、腰の左右差、鼻のずれ、見えている耳、体の奥側の関節の見えにくさ。1 コマずつでは
+                 前後や左右を取り違えるので、全コマを通して一番つじつまの合う回り方を 1 本選ぶ（動的計画法）
 - つないだ手   : 2 人の手首が写真の上で重なり続けている組。離す動きが見えるまで同じ手とする（組み替えに罰）
 
 読み取り（Opus）で「誰がどちらへ回ったか」が分かっている区間は hints に渡す。反対向きの回り方に罰を付けて、
@@ -35,6 +35,7 @@ Z_MAX = 1.3                    # 奥行きの差の上限 [m]
 N_ANG = 48                     # 向きの刻み（7.5°）
 MAX_RATE = 15.0                # 回る速さの上限 [rad/s]
 AGAINST = 1.2                  # 読み取りと反対向きに 1 刻み回る罰
+BODY = 1.0                     # 体の左右の向き（body_side）の効かせ方
 FACE = 0.30                    # 相手に背中を向けている罰（1 コマの手がかりは最大 9 なので、見えているときは効かない）
 LINKS = ("LL", "LR", "RL", "RR")                       # 男の手, 女の手
 HOLDS = [(), (0,), (1,), (2,), (3,), (1, 2), (0, 3)]   # なし / 片手 4 通り / 両手 / 両手の交差
@@ -194,14 +195,36 @@ def world(P, W):
     return np.einsum("nij,npkj->npki", W, q)[..., :2]
 
 
-def yaw_clues(q):
-    """1 人ぶんの手がかり（胴の長さ比）: 肩の左右差・腰の左右差・鼻のずれ・耳の見え方"""
+SIDES = ((L_SHO, R_SHO), (7, 8), (L_HIP, R_HIP), (13, 14), (L_ANK, R_ANK))       # 肩・肘・腰・膝・足首の左右
+
+
+def body_side(q, edge=None):
+    """体が画面のどちらを向いているか（+ = 右、だいたい -0.75〜+0.75）。横を向くと、奥の側の関節は体に隠れて信頼度が少し下がる。
+    鼻と耳は顔の向きなので、よそを見ている間は体と食い違う（2fda2815 の 2.8 秒: 胸は画面の右、顔は左）。こちらは体だけを見る。
+    差がふだんの 4 倍より大きいのは相手の陰、edge = (左端, 右端, 下端) の外は画面で切れた関節なので使わない。
+    7 本で、横を向いているコマの 92〜99% が顔と同じ側になった"""
+    v = np.stack([q[:, b, 2] - q[:, a, 2] for a, b in SIDES], 1)
+    if edge:
+        for k, pair in enumerate(SIDES):
+            x, y = q[:, pair, 0], q[:, pair, 1]
+            v[((x < edge[0]) | (x > edge[1]) | (y > edge[2])).any(1), k] = np.nan
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        usual = np.nanpercentile(np.abs(v), 70, axis=0)
+        v = v / np.where(usual > 1e-4, usual, np.nan)      # 左右の差が全く無ければ手がかりにならない（「正面」ではない）
+        v[np.abs(v) > 4] = np.nan
+        s = np.nanmean(np.clip(v, -1, 1), axis=1)
+    return np.where(np.isfinite(v).sum(1) >= 3, s, np.nan)
+
+
+def yaw_clues(q, edge=None):
+    """1 人ぶんの手がかり（胴の長さ比）: 肩の左右差・腰の左右差・鼻のずれ・耳の見え方・体の左右の向き（body_side）"""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         tl = np.linalg.norm(q[:, [L_SHO, R_SHO], :2].mean(1) - q[:, [L_HIP, R_HIP], :2].mean(1), axis=1)
         u = np.nanmedian(tl)
         c = q[:, :, 2]
-        o = np.full((len(q), 4), np.nan)
+        o = np.full((len(q), 5), np.nan)
         ok = np.minimum(c[:, L_SHO], c[:, R_SHO]) > .3
         o[ok, 0] = (q[ok, L_SHO, 0] - q[ok, R_SHO, 0]) / u
         ok = np.minimum(c[:, L_HIP], c[:, R_HIP]) > .3
@@ -212,6 +235,7 @@ def yaw_clues(q):
         ok = c[:, NOSE] > .3
         o[ok, 2] = (q[ok, NOSE, 0] - ref[ok]) / u
         o[:, 3] = c[:, R_EAR] - c[:, L_EAR]      # 画面の右を向くと右の耳がこちらに来る
+    o[:, 4] = body_side(q, edge)
     return o
 
 
@@ -229,7 +253,8 @@ def yaw_path(T, clues, hints=(), toward=None):
         d = ((np.nan_to_num(v)[:, None] - model[None]) / s) ** 2
         return np.where(np.isfinite(v)[:, None], np.minimum(d, top), 0.0)
     E = (cost(clues[:, 0], A[0] * np.cos(ang), .22 * A[0]) + .5 * cost(clues[:, 1], A[1] * np.cos(ang), .35 * A[1])
-         + cost(clues[:, 2], A[2] * np.sin(ang), .55 * A[2]) + .35 * cost(clues[:, 3], .8 * np.sin(ang), .5))
+         + cost(clues[:, 2], A[2] * np.sin(ang), .55 * A[2]) + .35 * cost(clues[:, 3], .8 * np.sin(ang), .5)
+         + BODY * cost(clues[:, 4], .7 * np.sin(ang), .4))
     if toward is not None:
         E = E + FACE * toward[1][:, None] * (1 - np.cos(ang[None] - toward[0][:, None]))
     want = np.zeros(len(T))
@@ -344,10 +369,14 @@ def track(npz, tracks, use=None, hints=None):
     z = np.stack(z, 1)
     dz = z[:, 1] - z[:, 0]                                                    # + = 女性が手前
     yaw, miss = [], []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        wide, tall = np.nanmax(P[..., 0]), np.nanmax(P[..., 1])
+    edge = (.015 * wide, .985 * wide, .985 * tall)
     to = np.stack([np.interp(T, g, x[:, 1] - x[:, 0]), np.interp(T, g, dz)], 1)        # 男から女へ
     sure = np.clip(np.linalg.norm(to, axis=1) / .4, 0, 1)
     for p, sg in ((0, 1), (1, -1)):
-        y, e = yaw_path(T, yaw_clues(P[:, p]), hints.get(p, ()), (np.arctan2(sg * to[:, 0], sg * to[:, 1]), sure))
+        y, e = yaw_path(T, yaw_clues(P[:, p], edge), hints.get(p, ()), (np.arctan2(sg * to[:, 0], sg * to[:, 1]), sure))
         yaw.append(_smooth(np.interp(g, T, y), .05))
         miss.append(_smooth(np.interp(g, T, e), .1))
     h, d = holds(T, P, M * _scale(W))

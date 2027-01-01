@@ -25,7 +25,7 @@
     {"t": 27.6, "kind": "swap", "from": "right", "depth": "far", "leaderHandRaised": null, "memo": "0:27 男性の陰を通って左へ"}
   ],
   "turns": [
-    {"t": 5.9, "by": "follower", "runs": [{"dir": "left", "turns": 1.5}], "memo": "0:05.7〜0:06.7 CBL 直後、片腕を上げて左回り（背中→左向き→正面→右向き→背中→正面）"},
+    {"t": 5.9, "by": "follower", "runs": [{"dir": "right", "turns": 1.5}], "memo": "0:05.3〜0:06.7 CBL 直後、片腕を上げて右回り。2027-01-01 に左から直した", "note": "0.1 秒刻みの大きい写真: 画面の左向き → 背中 → 右向き → 正面 → 左向き → 背中 → 右向き"},
     {"t": 7.0, "by": "leader", "runs": [{"dir": "right", "turns": 2}], "memo": "0:06.2〜0:07.9 男のライトターン（ゆっくり2回。1回ずつ2回かもしれない）"},
     {"t": 9.2, "by": "follower", "runs": [{"dir": "left", "turns": 1.5}], "memo": "0:08.9〜0:09.8 CBL＋インサイドターン（通過の½込み）"},
     {"t": 11.2, "by": "follower", "runs": [{"dir": "right", "turns": 2}], "memo": "0:10.7〜0:11.8 頭上で手をつないで右ターン2回"},

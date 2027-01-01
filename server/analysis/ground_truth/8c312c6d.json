@@ -30,6 +30,7 @@
     {"t": 31.9, "kind": "cbl", "from": "left", "depth": "near", "leaderHandRaised": null, "memo": "0:31 女性が両腕を上げて手前を通り右へ（続けて手を離して左回り）"}
   ],
   "turns": [
+    {"t": 2.3, "by": "follower", "runs": [{"dir": "left", "turns": 1.5}], "memo": "0:01.7〜0:03.2 CBL で通りながら左回り 1½（2027-01-01 に足した）", "note": "正面 1.89 → 右向き 2.02 → 背中 2.15〜2.29 → 左向き 2.42 → 正面 2.54〜2.69 → 右向き 2.9"},
     {"t": 4.5, "by": "follower", "runs": [{"dir": "right", "turns": 3}], "memo": "0:03.7〜0:05.3 頭上の手の下で右ターン3回（約0.5秒で1回転）"},
     {"t": 7.2, "by": "follower", "runs": [{"dir": "left", "turns": 1.5}], "memo": "0:06.7〜0:07.9 CBL＋インサイドターン（通過の½込み）"},
     {"t": 10.7, "by": "follower", "runs": [{"dir": null, "turns": null}], "optional": true, "memo": "0:10.4〜0:11.0 CBL 中に両腕を上げて回る?（向き読めず）"},

@@ -15,6 +15,21 @@
 - `server/analysis/normalize_routine.py`（拍の位相・steps のひな形・回転数）と `src/engine/choreoSheet.ts`（凡例・回転の書き方）は、
   この資料の決まりに従っている。
 
+## 動画の読み方（2027-01。5 つの目を 1 枚の表で突き合わせる）
+
+写真を 1 枚ずつ見て技名を当てるやり方は、ばらばらに動くものに弱い。別々に出した 5 つを 8 カウントごとの 1 枚の表に並べ、
+食い違う所だけ写真で確かめて仕上げる。
+
+| 目 | 出す所 | 中身 |
+|---|---|---|
+| 数 | `count_estimate.py` | 無音でも「1」を数え続けて決める |
+| 測った動き | `dance_track.py` → `motion_facts.py` | だれが・いつ・どちらへ・何回転、女性が男性のどちら側を通ったか。答えの分かるターン 38 回で向きは全部合った |
+| 手 | `make_hand_sheets.py` → `handReader.ts` | 手元の拡大写真から、どの手とどの手がつながっているか |
+| 流れ | `make_flow_sheets.py` → `claudeRunner.ts`（`flow-reading.md`） | 頭から終わりまでの続き写真で、何をしているか・入り方・並び方 |
+| 答え合わせ | `motion_facts.py table` → `finalReader.ts`（`final-reading.md`） | 表にして規則で食い違いを出し、写真で確かめて行を書き直す。サルサの決まり（通る側・手の形の変わり方）もここで当てる |
+
+仕上げの行から `motion_facts.py report` がレポートの文を書くので、シートと文は食い違わない。残った食い違いは `routine.factChecks` に入る。
+
 ## 反映済み（2026-10）
 
 正解表は `server/analysis/ground_truth/1230b3d5.json`、評価は `eval_routine_grid.py` で行った。

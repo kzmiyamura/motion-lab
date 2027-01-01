@@ -17,6 +17,11 @@ describe('誰が何をするかの文（story）', () => {
     const r = sheet({ ...row, move: 'reverse_cbl', name: '逆CBL', confidence: 0.9, entryMove: 'open_break', story: { leader: 'a' } });
     expect(r.title).toBe('オープンブレイクからの逆CBL');
   });
+  it('組んでから通す行は、前の技から続く手ではなく「クローズドで」と書く', () => {
+    const r = sheet({ ...row, confidence: 0.9, holdStart: 'LL', holdEnd: 'RR', entryMove: 'closed', story: { leader: 'a' } });
+    expect(r.title).toBe('クローズドで CBL');
+    expect(r.hold).toBe('左手同士 → 右手同士');
+  });
   it('CBL の半回転を「＋インサイドターン」にしない。読んだ技名のまま、ふだんの言い方で書く', () => {
     const story = { leader: 'a' }, half = { by: 'follower', direction: 'left', rotations: 0.5 };
     const title = (m: object) => sheet({ ...row, confidence: 0.9, story, ...m }).title;

@@ -41,6 +41,8 @@ LINKS = ("LL", "LR", "RL", "RR")                       # 男の手, 女の手
 HOLDS = [(), (0,), (1,), (2,), (3,), (1, 2), (0, 3)]   # なし / 片手 4 通り / 両手 / 両手の交差
 HOLD_NAMES = ["none", "LL", "LR", "RL", "RR", "double", "cross"]
 SWITCH = 14.0                  # 手の組み替えの罰
+SPLIT = .35                   # 両足の前後の開き。これより画面で上にある足は、持ち上げている [m]
+WALK = 2.4                    # 体が前後に動ける速さ [m/s]
 HIDDEN = .2                   # 2 人の信頼度がこれだけ違えば、低い方は後ろに隠れている
 ROLL_WIN = 1.5                 # カメラの傾きを見る幅（前後の秒）
 STILL = 0.45                   # 足首がこれより遅ければ踏んでいる [m/s]
@@ -398,20 +400,40 @@ def stances(g, T, P, w, M, p, side):
 
 def foot_depth(g, T, P, w, M, p, floor):
     """(体の奥行き [m]（手前が +）, 当てになる度合い 0〜1)。両足の画面の高さを、床に着いている度合い（遅いほど大きい）で平均する。
-    完全に止まった足だけを使うと、すり足・軸で回っている足を逃して、通り抜けの前後が逆になった"""
-    num, den = np.zeros(len(g)), np.zeros(len(g))
-    for a in (L_ANK, R_ANK):
+    完全に止まった足だけを使うと、すり足・軸で回っている足を逃して、通り抜けの前後が逆になった。
+    持ち上げた足は画面の上の方にあり「遠い」と読めてしまうので、もう片方よりずっと高い足は使わない"""
+    Y, K = np.full((len(g), 2), np.nan), np.zeros((len(g), 2))
+    for f, a in enumerate((L_ANK, R_ANK)):
         seen = P[:, p, a, 2] > .35
         q = np.stack([_smooth(_fill(T, np.where(seen, w[:, p, a, c], np.nan), g, .2), .03) for c in (0, 1)], 1) / M
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             v = np.hypot(*(np.gradient(q[:, c]) * FPS for c in (0, 1)))
-        k = np.nan_to_num(np.exp(-(v / .7) ** 2))
-        num += k * np.nan_to_num((q[:, 1] - floor) / SLOPE)
-        den += k
-    num, den = _smooth(num, .15), _smooth(den, .15)
-    z = _bridge(np.where(den > .08, num / np.maximum(den, 1e-6), np.nan))
-    return np.clip(_smooth(z, .08), -Z_MAX, Z_MAX), np.clip(den / .4, 0, 1)
+        Y[:, f], K[:, f] = q[:, 1], np.nan_to_num(np.exp(-(v / .7) ** 2))
+    up = np.nan_to_num(Y[:, ::-1] - Y)                                        # もう片方の足よりどれだけ高いか
+    K *= np.exp(-(np.maximum(0, up - SPLIT * SLOPE) / (.15 * SLOPE)) ** 2)
+    num, den = _smooth((K * np.nan_to_num((Y - floor) / SLOPE)).sum(1), .15), _smooth(K.sum(1), .15)
+    sure = np.clip(den / .4, 0, 1)
+    return _smooth(_walk(num / np.maximum(den, 1e-6), sure), .08), sure
+
+
+def _walk(z, sure):
+    """人が動ける速さ（WALK）を超えない中で、測った奥行き z に一番近い道筋。飛んだ値は無視される"""
+    grid = np.arange(-Z_MAX, Z_MAX + .01, .04)
+    k = max(1, int(round(WALK / FPS / .04)))
+    cost = (.02 + sure)[:, None] * np.minimum(np.abs(grid[None] - z[:, None]) / .15, 4) * (sure > .2)[:, None]
+    move = np.abs(np.arange(-k, k + 1)) * .1
+    D, back = cost[0], []
+    for c in cost[1:]:
+        m = np.stack([np.pad(D, (k, k), constant_values=1e9)[i:i + len(grid)] + move[i] for i in range(2 * k + 1)])
+        back.append(m.argmin(0))
+        D = m.min(0) + c
+    i = int(np.argmin(D))
+    out = [i]
+    for b in reversed(back):
+        i += int(b[i]) - k
+        out.append(i)
+    return grid[np.array(out[::-1])]
 
 
 def in_front(g, T, P, x):

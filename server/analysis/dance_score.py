@@ -156,9 +156,15 @@ def hand_plan(r, hands):
     return link, hgt, touch
 
 
-def front_at_passes(r):
+UNSURE = .10           # 奥行きの差がこれより小さい通過は、足の高さからは前後が際どい [m]（motion_facts の「際どい」と同じ）
+EDGE = .35             # 行の境目からこれより近い通過は、隣の行のものかもしれない [秒]
+
+
+def front_at_passes(r, sides=()):
     """左右が入れ替わる所だけ、「どちらが手前か」を通過の測定（motion_facts.passes）に合わせる。
-    重なった瞬間は骨格が 1 人分しか取れず、手前の女性の骨格を男性のものと取り違えると、隠れ方の手がかりが逆になる"""
+    重なった瞬間は骨格が 1 人分しか取れず、手前の女性の骨格を男性のものと取り違えると、隠れ方の手がかりが逆になる。
+    足の高さの差も小さくて際どいときは、写真と突き合わせ済みのレポートの「男性のどちら側を通ったか」に合わせる。
+    sides = [(から, まで, "left" / "right")]（レポートの行）"""
     import motion_facts as mf
     f, near = r["front"].copy(), np.abs(r["x"][:, 1] - r["x"][:, 0]) < .35
     for q in mf.passes(r):
@@ -169,7 +175,11 @@ def front_at_passes(r):
             b += 1
         m = np.zeros(len(f), bool)
         m[a:b + 1] = np.abs(r["t"][a:b + 1] - q["t"]) < .5
-        f[m & (f == (-1 if q["near"] else 1))] = 1 if q["near"] else -1
+        told = {s for t0, t1, s in sides if t0 - EDGE <= q["t"] < t1 + EDGE} if abs(q["dz"]) < UNSURE else set()
+        if len(told) == 1:
+            f[m] = 1 if (told.pop() == "left") == (q["from"] == "left") else -1
+        else:
+            f[m & (f == (-1 if q["near"] else 1))] = 1 if q["near"] else -1
     return f
 
 
@@ -262,7 +272,7 @@ def rest_hands(r, S, W, E, link, touch):
             W[:, p, k], E[:, p, k] = W[:, p, k] * (1 - w) + T * w, E[:, p, k] * (1 - w) + Q * w
 
 
-def arms(r, hands=None):
+def arms(r, hands=None, sides=()):
     """[時刻][人][左右] の手首・肘（リグの座標）と、つないだ手。肘と手首の画面上の位置は写真のまま、奥行きを選ぶ"""
     g, n = r["t"], len(r["t"])
     link, hgt, touch = hand_plan(r, hands)
@@ -299,7 +309,7 @@ def arms(r, hands=None):
         target[i, 0, a], target[i, 1, b] = q, q
         found[i, 0, a], found[i, 1, b] = ~none, ~none
         seenW[i, 0, a], seenW[i, 1, b] = True, True
-    r["front"] = front_at_passes(r)
+    r["front"] = front_at_passes(r, sides)
     depth(r, S, target, found, link, touch)
     # 奥行きの候補: 肘が前 / 後ろ × 手首が前 / 後ろ（カメラから見て）
     SG = np.array(list(itertools.product((1, -1), (1, -1))), float)
@@ -387,9 +397,9 @@ def arms(r, hands=None):
     return W, E, link, touch, conf
 
 
-def score(npz, tracks, count1=None, period=None, use=None, hands=None, hints=None):
+def score(npz, tracks, count1=None, period=None, use=None, hands=None, hints=None, sides=()):
     r = dt.track(npz, tracks, use, hints)
-    W, E, link, touch, conf = arms(r, hands)
+    W, E, link, touch, conf = arms(r, hands, sides)
     rd = lambda v, n=3: np.round(np.asarray(v, float), n).tolist()        # noqa: E731
     F, who = df.feet(r, count1, period), []
     for p in (0, 1):

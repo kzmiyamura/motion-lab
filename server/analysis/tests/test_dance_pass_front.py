@@ -25,6 +25,21 @@ class PassFront(unittest.TestCase):
         r = self.track(-.06)
         np.testing.assert_array_equal(ds.front_at_passes(r), r["front"])
 
+    def test_unsure_depth_follows_the_report(self):
+        """画面の左から右へ: 手前なら男性の左側（CBL）、奥なら右側（逆CBL）"""
+        for dz in (-.01, .06):
+            for side, sign in (("left", 1), ("right", -1)):
+                f = ds.front_at_passes(self.track(dz), [(0, 2, side)])
+                self.assertTrue((f[np.abs(T - 1) < .15] == sign).all(), (dz, side))
+
+    def test_clear_depth_beats_the_report(self):
+        f = ds.front_at_passes(self.track(.3), [(0, 2, "right")])
+        self.assertTrue((f[np.abs(T - 1) < .15] == 1).all())
+
+    def test_rows_that_disagree_at_the_border_are_not_used(self):
+        r = self.track(-.06)
+        np.testing.assert_array_equal(ds.front_at_passes(r, [(0, 1.1, "right"), (1.1, 2, "left")]), r["front"])
+
     def test_standing_overlap_is_left_alone(self):
         r = self.track(.06)
         r["x"][:, 1] = -.1

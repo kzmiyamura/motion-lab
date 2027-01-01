@@ -35,6 +35,20 @@ def sheets(video, meas):
     print(f"hands: sheets={len(r)}", flush=True)
 
 
+def pass_sides(out):
+    """写真と突き合わせ済みのレポートの行から、女性が通った側 [(から, まで, "left" / "right")]"""
+    try:
+        with open(os.path.join(out, "result.json"), encoding="utf-8") as f:
+            rt = json.load(f).get("routine") or {}
+    except (OSError, ValueError):
+        return []
+    mv = [m for m in rt.get("moves") or [] if isinstance(m.get("start"), (int, float))]
+    if rt.get("checked") is not True or len(mv) < 2:
+        return []
+    ends = [m["start"] for m in mv[1:]] + [2 * mv[-1]["start"] - mv[-2]["start"]]
+    return [(m["start"], e, m["passSide"]) for m, e in zip(mv, ends) if m.get("passSide") in ("left", "right")]
+
+
 def score(meas):
     import dance_score as ds
     foot, tracks, use, one, period = setting(meas)
@@ -44,7 +58,7 @@ def score(meas):
     if os.path.exists(hands):
         with open(hands, encoding="utf-8") as f:
             hd = json.load(f).get("hands") or None
-    s, _ = ds.score(foot, tracks, one, period, use, hd)
+    s, _ = ds.score(foot, tracks, one, period, use, hd, sides=pass_sides(out))
     s["hands3d"] = "read" if hd else "measured"
     tmp = os.path.join(out, "dance.json.tmp")
     with open(tmp, "w", encoding="utf-8") as f:

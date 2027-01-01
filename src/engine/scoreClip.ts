@@ -16,6 +16,8 @@ export type ScoreBody = {
   yaw: number[];
   /** 顔の向き（度、yaw と同じ積み上げ方）。無い譜面では相手の方を見る */
   head?: number[];
+  /** [左足, 右足][コマ][x, z, 床からの高さ]。動画の足首の動きそのもの。無い古い譜面では steps（歩）から運びを作る */
+  foot?: [number, number, number][][];
   /** [左, 右][コマ][x, y, z]。y は床から */
   wrist: [number, number, number][][];
   elbow: [number, number, number][][];
@@ -34,7 +36,7 @@ export type DanceScore = {
 /** out/dance.json を確かめて読む。形が違う・空なら null */
 export function parseDanceScore(json: unknown): DanceScore | null {
   const s = json as DanceScore | null;
-  const ok = (b: ScoreBody | undefined, n: number) => !!b && [b.x, b.z, b.yaw, b.head ?? b.yaw, ...(b.wrist ?? []), ...(b.elbow ?? [])].every((a) => Array.isArray(a) && a.length === n)
+  const ok = (b: ScoreBody | undefined, n: number) => !!b && [b.x, b.z, b.yaw, b.head ?? b.yaw, ...(b.wrist ?? []), ...(b.elbow ?? []), ...(b.foot ?? [])].every((a) => Array.isArray(a) && a.length === n)
     && b.wrist?.length === 2 && b.elbow?.length === 2;
   const n = s?.leader?.x?.length ?? 0;
   return s && s.version === 1 && n > 2 && s.fps > 0 && ok(s.leader, n) && ok(s.follower, n) && Array.isArray(s.hands) && Array.isArray(s.steps) ? s : null;
@@ -49,7 +51,7 @@ export function countAt(s: Pick<DanceScore, 'from' | 'count1' | 'period8'>, t: n
 
 const D2R = Math.PI / 180;
 const N_JOINTS = 19, LELB = 3, LWRI = 5, LEAR = 13, REAR = 14;
-const LEG_REACH = LEG_MAX * 0.985;      // 膝が伸び切らない長さ
+const LEG_REACH = LEG_MAX * 0.992;      // 膝が伸び切らない長さ
 const FOOT_FAR = 0.44;                  // 体の真ん中から足までの上限
 const SPIN_FROM = 60 * D2R, SPIN_TO = 130 * D2R;   // 踏んだあと体がこれだけ回ったら、足は軸の下へ寄る
 const smoothstep = (u: number) => { const v = Math.min(1, Math.max(0, u)); return v * v * (3 - 2 * v); };
@@ -135,6 +137,8 @@ export function scoreClip(score: DanceScore, moves: { start?: number; name?: str
     return [p.x + lx * c + lz * s, p.z - lx * s + lz * c];
   };
   const footAt = (w: number, f: number, t: number): { x: number; z: number; lift: number } => {
+    const seen = bodies[w].foot?.[f];
+    if (seen) { const [x, z, lift] = seen[Math.min(n - 1, Math.round(t * score.fps))]; return { x, z, lift }; }
     const ls = lands[w][f];
     if (!ls.length) {
       const p = poseAt(w, t), side = (f === 0 ? 1 : -1) * 0.1;

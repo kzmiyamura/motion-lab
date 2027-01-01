@@ -41,6 +41,7 @@ LINKS = ("LL", "LR", "RL", "RR")                       # 男の手, 女の手
 HOLDS = [(), (0,), (1,), (2,), (3,), (1, 2), (0, 3)]   # なし / 片手 4 通り / 両手 / 両手の交差
 HOLD_NAMES = ["none", "LL", "LR", "RL", "RR", "double", "cross"]
 SWITCH = 14.0                  # 手の組み替えの罰
+ROLL_WIN = 1.5                 # カメラの傾きを見る幅（前後の秒）
 STILL = 0.45                   # 足首がこれより遅ければ踏んでいる [m/s]
 NECK = np.radians(np.arange(-82.5, 83, 7.5))           # 顔は体からこの範囲で回る
 EARS, NOSE_OUT = .30, .22      # 両耳の幅と、耳から鼻までの出っぱり（胴の長さ比）
@@ -195,6 +196,35 @@ def world(P, W):
     """カメラの動きを差し引いた座標（最初のコマの画素）"""
     q = np.concatenate([P[..., :2], np.ones(P.shape[:-1] + (1,))], axis=-1)
     return np.einsum("nij,npkj->npki", W, q)[..., :2]
+
+
+def upright(T, P, W):
+    """カメラの傾きを消した W。2 人の体の軸（両足首の真ん中 → 両肩の真ん中）は、数秒の真ん中で見ればまっすぐ立っている。その傾きを、2 人の腰の真ん中を軸に回して消す。
+    傾いたままだと、足がいつも体の片側へ寄り、床の高さから出す奥行きも横の位置しだいでずれる（21 本で -9〜+10 度、同じ動画の中でもゆっくり変わる）"""
+    w, t, a = world(P, W), [], []
+    for p in range(P.shape[1]):
+        ok = P[:, p][:, [L_SHO, R_SHO, L_ANK, R_ANK], 2].min(1) > .35
+        v = (w[:, p, [L_SHO, R_SHO]].mean(1) - w[:, p, [L_ANK, R_ANK]].mean(1))[ok]
+        t.append(T[ok])
+        a.append(np.arctan2(v[:, 0], -v[:, 1]))
+    t, a = np.concatenate(t), np.concatenate(a)
+    at = np.arange(T[0], T[-1] + .25, .25)
+    near = [a[np.abs(t - q) < ROLL_WIN] for q in at]
+    roll = np.array([np.median(v) if len(v) >= 30 else np.nan for v in near])
+    if not np.isfinite(roll).any():
+        return W
+    roll = -np.interp(T, at, fs.smooth(_bridge(roll), .5, 4.0))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        mid = np.nanmean(np.where(P[:, :, [L_HIP, R_HIP], 2:3] > .25, w[:, :, [L_HIP, R_HIP]], np.nan), axis=(1, 2))
+    g = np.arange(T[0], T[-1] + 1 / FPS, 1 / FPS)
+    mid = np.stack([np.interp(T, g, _smooth(np.interp(g, T, _bridge(mid[:, c])), .5)) for c in (0, 1)], 1)
+    c, s = np.cos(roll), np.sin(roll)
+    R = np.stack([np.stack([c, -s], 1), np.stack([s, c], 1)], 1)
+    out = W.astype(float)
+    out[:, :2] = np.einsum("nij,njk->nik", R, W[:, :2])
+    out[:, :2, 2] += mid - np.einsum("nij,nj->ni", R, mid)
+    return out
 
 
 SIDES = ((L_SHO, R_SHO), (7, 8), (L_HIP, R_HIP), (13, 14), (L_ANK, R_ANK))       # 肩・肘・腰・膝・足首の左右
@@ -386,6 +416,7 @@ def foot_depth(g, T, P, w, M, p, floor):
 def track(npz, tracks, use=None, hints=None):
     """hints = {0: [(から, まで, ±1)], 1: [...]}（0 = 男、1 = 女）"""
     T, P, W, (lo, hi) = people(npz, tracks, use)
+    W = upright(T, P, W)
     hints = hints or {}
     w = world(P, W)
     with warnings.catch_warnings():
@@ -420,7 +451,7 @@ def track(npz, tracks, use=None, hints=None):
     mid = float(np.median(x))
     step = [[[(a, b, sx - mid, sz) for a, b, sx, sz in f] for f in who] for who in step]
     return {"t": g, "x": x - mid, "z": z, "dz": dz, "sureZ": np.stack(sure_z, 1), "step": step, "yaw": np.stack(yaw, 1), "head": np.stack(head, 1), "miss": np.stack(miss, 1), "hold": h[np.clip(np.searchsorted(T, g), 0, len(T) - 1)],
-            "pxPerM": M, "range": (lo, hi), "_T": T, "_P": P, "_w": w, "_d": d}
+            "pxPerM": M, "mid": mid, "floor": floor, "range": (lo, hi), "_T": T, "_P": P, "_w": w, "_d": d}
 
 
 def _scale(W):

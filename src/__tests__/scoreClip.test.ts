@@ -101,6 +101,23 @@ describe('踊りの譜面 → 3D', () => {
     expect(slide[Math.floor(slide.length * 0.99)]).toBeLessThan(0.05);
   });
 
+  it('動画から測った足があれば、歩の型ではなくその動きで運ぶ', () => {
+    const s = make(), n = s.leader.x.length;
+    const foot = (x: number, z: number, lift: (t: number) => number) => Array.from({ length: n }, (_, i): [number, number, number] => [x, z, lift(i / s.fps)]);
+    s.leader.foot = [foot(-0.45, -0.12, () => 0), foot(-0.4, 0.1, (t) => (t > 2 && t < 2.5 ? 0.3 : 0))];
+    expect(parseDanceScore(s)).toBe(s);
+    expect(parseDanceScore({ ...s, leader: { ...s.leader, foot: [s.leader.foot[0], []] } })).toBeNull();
+    let moved = 0, up = 0, rest = 0;
+    run(s, (rigs, t) => {
+      if (t < 0.5) return;
+      const [l, r] = [0, 1].map((k) => rigs[0].foot[k].getWorldPosition(new THREE.Vector3()));
+      moved = Math.max(moved, Math.hypot(l.x + 0.45, l.z + 0.12), Math.hypot(r.x + 0.4, r.z - 0.1));
+      if (t > 2.1 && t < 2.4) up = Math.max(up, r.y); else if (t > 3) rest = Math.max(rest, r.y);
+    });
+    expect(moved).toBeLessThan(0.02);
+    expect(up - rest).toBeGreaterThan(0.2);
+  });
+
   it('顔は動画で見ていた方を向く。測っていない譜面では相手を見る', () => {
     for (const [look, want] of [[45, 45], [-60, -60], [undefined, 0]] as const) {
       let last = 0;

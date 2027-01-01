@@ -21,11 +21,12 @@ import warnings
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dance_feet as df      # noqa: E402
 import dance_solid          # noqa: E402
 import dance_track as dt     # noqa: E402
 
 UPARM, FOREARM, SHO_DX, SHO_DY, TORSO_R = .28, .27, .185, .40, .135      # rigDims.ts と同じ
-HIP_Y = (1.0, .975)                                                       # 腰の高さ（男, 女）。軸足の膝がほぼ伸びる高さ
+HIP_Y = (1.01, 1.0)                                                       # 腰の高さ（男, 女）。軸足の膝がほぼ伸びる高さ
 ELB = (7, 8)
 STANCE = .11                                                              # 足の横幅（体の真ん中から）
 FOOT_COUNTS = ((1, 3, 6), (2, 5, 7))                                      # 男の左足 / 右足（女は逆）
@@ -337,9 +338,9 @@ def score(npz, tracks, count1=None, period=None, use=None, hands=None, hints=Non
     r = dt.track(npz, tracks, use, hints)
     W, E, link, touch, conf = arms(r, hands)
     rd = lambda v, n=3: np.round(np.asarray(v, float), n).tolist()        # noqa: E731
-    who = []
+    F, who = df.feet(r, count1, period), []
     for p in (0, 1):
-        who.append({"hipY": HIP_Y[p], "x": rd(r["x"][:, p]), "z": rd(r["z"][:, p]), "yaw": rd(np.degrees(r["yaw"][:, p]), 1), "head": rd(np.degrees(r["head"][:, p]), 1),
+        who.append({"foot": [rd(F[:, p, f]) for f in (0, 1)], "hipY": HIP_Y[p], "x": rd(r["x"][:, p]), "z": rd(r["z"][:, p]), "yaw": rd(np.degrees(r["yaw"][:, p]), 1), "head": rd(np.degrees(r["head"][:, p]), 1),
                     "wrist": [rd(W[:, p, k]) for k in (0, 1)], "elbow": [rd(E[:, p, k]) for k in (0, 1)]})
     links, i, n = [], 0, len(r["t"])
     while i < n:

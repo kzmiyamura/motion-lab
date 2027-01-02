@@ -24,6 +24,7 @@ import { runClaude, runClaudeAnchorReport, ClaudeAuthError, ClaudeRateLimitError
 import { judgeTurns } from './turnJudge.js';
 import { startHandReading, writeDanceScore } from './danceScore.js';
 import { finalReading, writeFinalReport } from './finalReader.js';
+import { jobTimeoutMs } from './jobTimeout.js';
 import { segmentFinishNote } from './segmentFinish.js';
 import { writeHandLeadIn } from './handLeadIn.js';
 import { claudeFraction, clearJobProgress, parseProgressLine, setJobProgress } from './jobProgress.js';
@@ -154,7 +155,7 @@ function finishWeakSegments(jobId: string, signal: AbortSignal): Promise<boolean
 export async function runJob(job: AnalysisJobRow): Promise<void> {
   console.log(`[jobWorker] running job ${job.id} (video=${job.video_id}, preset=${job.preset})`);
   // 長い動画は読み取りも長くかかる（1 秒の動画に 75 秒まで待つ。既定より短くはしない）
-  const signal = AbortSignal.timeout(Math.max(JOB_TIMEOUT_MS, (getVideo(job.video_id)?.duration_sec ?? 0) * 75_000));
+  const signal = AbortSignal.timeout(jobTimeoutMs(JOB_TIMEOUT_MS, getVideo(job.video_id)?.duration_sec));
 
   // 1. preset 解決
   const preset = PRESETS[job.preset];

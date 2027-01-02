@@ -436,4 +436,5 @@ def report(meas, result, out):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")      # cp932 だと「½」の print で落ち、書き終えたレポートが使われない
     {"table": main, "report": report}[sys.argv[1]](*sys.argv[2:])

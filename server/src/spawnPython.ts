@@ -19,6 +19,8 @@ export function spawnPython(bin: string, args: string[], opts: { signal?: AbortS
       OPENBLAS_NUM_THREADS: THREADS,
       NUMEXPR_NUM_THREADS: THREADS,
       TF_NUM_INTRAOP_THREADS: THREADS,
+      // Windows の既定（cp932）だと「½」などを print しただけで落ち、済んだ仕事まで失敗扱いになる
+      PYTHONIOENCODING: 'utf-8',
     },
   });
   if (proc.pid) {

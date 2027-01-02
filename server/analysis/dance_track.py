@@ -71,6 +71,7 @@ MIRROR = [0, 2, 1, 4, 3, 6, 5, 12, 11]                 # 左右を入れ替え�
 LINK_TOP, MISSING, REF = 6.0, 12.0, 8.0
 STEAL, LEAVE = 12.0, 8.0
 BEAM = 2
+TINY = .4                      # 2 人は並んで踊るので、大きい方の胴のこの割合に届かない骨格は、遠くにいる別の人（ステージの演奏者など）
 SMALL = .65                    # 胴の長さが本人の前後 2 秒の真ん中のこの割合より短い骨格は、本人ではない（隠れた間に拾った見物人・体の一部）
 
 
@@ -120,9 +121,12 @@ def identify(z, tr, leader):
         dt = float(np.clip(t - T[i - 1], .01, .1)) if i else .02
         det = [d for d in range(K.shape[1]) if np.isfinite(K[i, d, 0, 0])]
         now = K[i, det]
-        near = np.zeros((2, len(det)))
-        for p in (0, 1):
-            r = fs._at(tr[pids[p]], t)
+        near, far = np.zeros((2, len(det))), np.zeros(len(det))
+        both = [fs._at(tr[q], t) for q in pids]
+        if det and any(r is not None for r in both):
+            torso = np.linalg.norm(now[:, [L_SHO, R_SHO], :2].mean(1) - now[:, [L_HIP, R_HIP], :2].mean(1), axis=1)
+            far = np.where(torso < TINY * max(r[1] for r in both if r is not None), 3 * MISSING * dt, 0)      # 選ぶより「見失った」方がまし
+        for p, r in enumerate(both):
             if r is not None and det:
                 q = np.linalg.norm(now[:, [L_SHO, R_SHO, L_HIP, R_HIP], :2].mean(1) - r[0], axis=1) / r[1]
                 big = np.linalg.norm(now[:, [L_SHO, R_SHO], :2].mean(1) - now[:, [L_HIP, R_HIP], :2].mean(1), axis=1) / r[1]
@@ -143,7 +147,7 @@ def identify(z, tr, leader):
             opt = []
             for p in (0, 1):
                 go = leave(raw, last[p] if last[p] and last[p][0] == prev else None, last[1 - p], len(det))      # 手放した瞬間に 1 回だけ
-                opt.append([(MISSING * dt + go[-1], -1, last[p])] + [(jump[last[p]][j] + REF * dt * near[p, j] + take(raw, last[p], last[1 - p], j) + go[j], d, (i, d))
+                opt.append([(MISSING * dt + go[-1], -1, last[p])] + [(jump[last[p]][j] + REF * dt * near[p, j] + far[j] + take(raw, last[p], last[1 - p], j) + go[j], d, (i, d))
                                                                      for j, d in enumerate(det)])
             for cm, dm, nm in opt[0]:
                 for cw, dw, nw in opt[1]:

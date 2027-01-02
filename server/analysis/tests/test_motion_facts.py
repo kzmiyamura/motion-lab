@@ -42,6 +42,11 @@ class Facts(unittest.TestCase):
         self.assertEqual([mf.is_turn(q) for q in fs], [False, True, False, True])    # 通り抜けの向き直りはターンと言わない
         self.assertEqual([(q.get("dir"), q.get("over")) for q in fs if q["kind"] == "turn"], [("left", "P1"), ("left", "P1"), ("right", None)])
 
+    def test_apart_is_an_open_break_only_while_holding(self):
+        for hold, n in (("double", 1), ("none", 0)):
+            out = mf.doubts(move(2.4, holdStart=hold), 0, [(2.4, 1.2, 3.6)], [], [], .3, 1.5, .5)
+            self.assertEqual(sum("オープンブレイク" in x for x in out), n)
+
     def test_bars_cut_to_segment(self):
         rows = mf.bars(SUMMARY["danceSegments"], ONE, PER)
         self.assertEqual([tuple(round(v, 2) for v in r) for r in rows], [(2.4, 1.2, 3.6), (4.8, 3.6, 6.0)])

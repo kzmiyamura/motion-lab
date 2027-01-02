@@ -249,7 +249,7 @@ def doubts(mv, k, rows, fs, cells, beat, gap, usual, nxt=None):
         out.append(f"女性が男性の{SIDE[here[0]['side']]}側を通っている（{here[0]['id']}）のに、passSide が空")
     if not here and mv.get("move") in PASSING:
         out.append("通り抜ける技なのに、この行に通過の記録が無い（前後の行とずれていないか）")
-    if gap and usual and gap >= max(1.35 * usual, usual + .2) and mv.get("entryMove") != "open_break":
+    if gap and usual and gap >= max(1.35 * usual, usual + .2) and mv.get("entryMove") != "open_break" and mv.get("holdStart") != "none":   # 手を離して踊る所は、離れていて当たり前
         out.append(f"6 のころに 2 人が {gap:.2f} m 離れている（ふつうは {usual:.2f} m）。オープンブレイクから入っていないか")
     for key, word, edge in (("holdStart", "始まり", a), ("holdEnd", "終わり", b)):
         got = [hold_code(c) for c in cells if abs(c["t"] - edge) <= 1.1 * beat and c.get("sure", 1) >= .6]

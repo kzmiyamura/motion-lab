@@ -330,7 +330,7 @@ def retell(T, E, out, miss, t0, t1, d, n, pad=.35):
     v = out[near] * d
     gain = float((v - np.minimum.accumulate(v)).max()) / (2 * np.pi)
     lost = gain >= .7                                                         # その向きには回っている
-    spots = slipped(T, out, t0, t1, d) if lost and n - gain >= .6 else [] if lost else moved(T, out, t0, t1)
+    spots = slipped(T, out, t0, t1, d) if lost and n - gain >= .6 else [] if lost else moved(T, out, t0, t1, d)
     if lost and not spots:
         return
     st, best = np.rint(out / bin_).astype(int), None
@@ -368,9 +368,11 @@ def one_path(T, out):
     return {"t": g, "yaw": np.repeat(_smooth(np.interp(g, T, out), .05)[:, None], 2, 1)}
 
 
-def moved(T, out, t0, t1, least=.3):
-    """行の中で、測った向きが least 回転以上動いた区間（逆に取った・途中までしか取れなかった回転のありか）"""
-    return [(q["t0"], q["t1"]) for q in turn_list(one_path(T, out), least) if q["by"] == "leader" and min(q["t1"], t1) - max(q["t0"], t0) >= .5 * (q["t1"] - q["t0"])]
+def moved(T, out, t0, t1, d, least=.3):
+    """行の中で、測った向きが least 回転以上動いた区間（逆に取った・途中までしか取れなかった回転のありか）。
+    向き d と逆へ動いた所があれば、そこだけを返す: 同じ向きの小さな動きは、すれ違いの向き直りのことが多い"""
+    q = [x for x in turn_list(one_path(T, out), least) if x["by"] == "leader" and min(x["t1"], t1) - max(x["t0"], t0) >= .5 * (x["t1"] - x["t0"])]
+    return [(x["t0"], x["t1"]) for x in [x for x in q if x["turns"] * d < 0] or q]
 
 
 def between(T, E, a, b):

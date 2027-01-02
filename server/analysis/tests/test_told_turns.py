@@ -55,6 +55,14 @@ class Told(unittest.TestCase):
         self.assertAlmostEqual(turned(self.run_row(wrong.copy(), 1.0, 3.5, 1, 2.5)), 2.5, delta=.05)
         self.assertAlmostEqual(turned(self.run_row(wrong.copy(), 1.0, 3.5, 1, 1.5)), 1.5, delta=.05)
 
+    def test_a_reversed_stretch_beats_a_small_move_the_same_way(self):
+        """すれ違いの向き直り（同じ向きに少し）と、逆に取った所の両方があれば、回転は逆に取った所にある"""
+        out = np.interp(T, [0, 1.0, 1.5, 3.0, 3.4, 6], [0, 0, .35 * 2 * np.pi, .35 * 2 * np.pi, -.05 * 2 * np.pi, -.05 * 2 * np.pi])
+        (a, b), = dt.moved(T, out, .5, 4.0, 1)
+        self.assertTrue(2.9 < a < b < 3.5)
+        (a, b), = dt.moved(T, out, .5, 2.5, 1)                                     # 逆の所が無ければ、同じ向きの所
+        self.assertTrue(.9 < a < b < 1.6)
+
     def test_other_rows_keep_their_shape(self):
         was = np.round(self.wrong / STEP) * STEP
         out = self.run_row(self.wrong.copy(), 1.5, 4.0, -1, 1.0)

@@ -45,6 +45,16 @@ class Told(unittest.TestCase):
         was = np.round(self.true / STEP) * STEP
         np.testing.assert_array_equal(self.run_row(self.true.copy(), 1.5, 4.0, -1, 2.0), was)      # 向きが合っていれば、回数の違いでは触らない
 
+    def test_a_step_back_in_the_middle_of_a_spin_is_a_lost_turn(self):
+        """2.5 回転の途中の 0.3 秒が隠れて、少し戻ったと測った: 1 回転ぶん足す。回数が足りていれば触らない"""
+        true = 2 * np.pi * 2.5 * np.clip((T - 1.5) / 1.5, 0, 1)
+        self.E = setting(true, (T < 1.95) | (T > 2.3))
+        k = (T >= 1.95) & (T <= 2.3)
+        wrong = np.where(T > 2.3, true - 2 * np.pi, true)
+        wrong[k] = np.interp(T[k], [1.95, 2.3], [true[T < 1.95][-1], true[T > 2.3][0] - 2 * np.pi])
+        self.assertAlmostEqual(turned(self.run_row(wrong.copy(), 1.0, 3.5, 1, 2.5)), 2.5, delta=.05)
+        self.assertAlmostEqual(turned(self.run_row(wrong.copy(), 1.0, 3.5, 1, 1.5)), 1.5, delta=.05)
+
     def test_other_rows_keep_their_shape(self):
         was = np.round(self.wrong / STEP) * STEP
         out = self.run_row(self.wrong.copy(), 1.5, 4.0, -1, 1.0)

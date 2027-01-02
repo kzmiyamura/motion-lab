@@ -321,15 +321,19 @@ def yaw_path(T, clues, hints=(), toward=None, told=()):
 
 def retell(T, E, out, miss, t0, t1, d, n, pad=.35):
     """レポートにある回転（向き d・n 回転）が、測った向き out に無いときだけ、行の中で一番つじつまの合う所に入れ直す（out と miss を書き換える）。
-    相手の陰や髪で肩の左右が見えない間は、反対回りの半回転と見分けがつかない。見えている前後の向きは変えず、その間の回り方だけを選び直す"""
+    相手の陰や髪で肩の左右が見えない間は、反対回りの半回転と見分けがつかない。見えている前後の向きは変えず、その間の回り方だけを選び直す。
+    向きは合っているが回数が足りないときは、回っている途中で逆へ戻ったと測った所（slipped）があれば、そこで 1 回転を落としたとみる"""
     bin_ = 2 * np.pi / N_ANG
     near = np.where((T >= t0 - pad) & (T <= t1 + pad))[0]
     if len(near) < 10:
         return
     v = out[near] * d
-    if float((v - np.minimum.accumulate(v)).max()) >= 2 * np.pi * .7:
-        return                                                                # その向きに回っている
-    st, best, spots = np.rint(out / bin_).astype(int), None, moved(T, out, t0, t1)
+    gain = float((v - np.minimum.accumulate(v)).max()) / (2 * np.pi)
+    lost = gain >= .7                                                         # その向きには回っている
+    spots = slipped(T, out, t0, t1, d) if lost and n - gain >= .6 else [] if lost else moved(T, out, t0, t1)
+    if lost and not spots:
+        return
+    st, best = np.rint(out / bin_).astype(int), None
     for sec in (.9, 1.2, 1.6, 2.0):
         for a in np.arange(t0 - pad, t1 + pad - sec + .01, .15):
             i, j = np.searchsorted(T, a), np.searchsorted(T, a + sec)
@@ -339,7 +343,7 @@ def retell(T, E, out, miss, t0, t1, d, n, pad=.35):
             for m in range(-4, 5):
                 end = st[j] + m * N_ANG
                 turns = (end - st[i]) * d / N_ANG
-                if turns < .7 or abs(turns - n) > .75:
+                if m != d if lost else turns < .7 or abs(turns - n) > .75:
                     continue
                 got = between(T[i:j + 1], E[i:j + 1], st[i], end)
                 if got and (best is None or got[0] - now < best[0]):
@@ -351,11 +355,22 @@ def retell(T, E, out, miss, t0, t1, d, n, pad=.35):
         miss[i:j + 1] = E[np.arange(i, j + 1), path % N_ANG]
 
 
+def slipped(T, out, t0, t1, d, least=.12, side=.3, gap=.35):
+    """向き d に side 回転以上回っている途中で、逆へ least 回転以上戻ったと測った区間。踊りで回っている人は、途中で少しだけ戻ることはない"""
+    q = [x for x in turn_list(one_path(T, out), least) if x["by"] == "leader"]
+    return [(b["t0"], b["t1"]) for a, b, c in zip(q, q[1:], q[2:]) if b["turns"] * d < 0 and min(a["turns"], c["turns"], key=lambda x: x * d) * d >= side
+            and b["t0"] - a["t1"] <= gap and c["t0"] - b["t1"] <= gap and t0 <= (b["t0"] + b["t1"]) / 2 <= t1]
+
+
+def one_path(T, out):
+    """turn_list に渡す形"""
+    g = np.arange(T[0], T[-1], 1 / FPS)
+    return {"t": g, "yaw": np.repeat(_smooth(np.interp(g, T, out), .05)[:, None], 2, 1)}
+
+
 def moved(T, out, t0, t1, least=.3):
     """行の中で、測った向きが least 回転以上動いた区間（逆に取った・途中までしか取れなかった回転のありか）"""
-    g = np.arange(T[0], T[-1], 1 / FPS)
-    r = {"t": g, "yaw": np.repeat(_smooth(np.interp(g, T, out), .05)[:, None], 2, 1)}
-    return [(q["t0"], q["t1"]) for q in turn_list(r, least) if q["by"] == "leader" and min(q["t1"], t1) - max(q["t0"], t0) >= .5 * (q["t1"] - q["t0"])]
+    return [(q["t0"], q["t1"]) for q in turn_list(one_path(T, out), least) if q["by"] == "leader" and min(q["t1"], t1) - max(q["t0"], t0) >= .5 * (q["t1"] - q["t0"])]
 
 
 def between(T, E, a, b):

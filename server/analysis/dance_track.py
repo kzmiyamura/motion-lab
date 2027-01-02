@@ -274,10 +274,11 @@ def yaw_clues(q, edge=None):
     return o
 
 
-def yaw_path(T, clues, hints=(), toward=None):
+def yaw_path(T, clues, hints=(), toward=None, told=()):
     """全コマを通して一番つじつまの合う向き（積み上げた角度 [rad]）と、手がかりとの食い違い。
     hints = [(から, まで, 向き)]。向き +1 = 左回り、-1 = 右回り。
-    toward = (相手のいる向き [rad], 確かさ 0〜1)。踊りの 2 人は向き合っているのが普通なので、隠れて見えない間の決め手にする"""
+    toward = (相手のいる向き [rad], 確かさ 0〜1)。踊りの 2 人は向き合っているのが普通なので、隠れて見えない間の決め手にする。
+    told = [(行の頭, 行の終わり, 向き ±1, 回転数)]。写真と突き合わせたレポートの回転（retell）"""
     ang = np.arange(N_ANG) * 2 * np.pi / N_ANG
     bin_ = 2 * np.pi / N_ANG
     with warnings.catch_warnings():
@@ -313,7 +314,71 @@ def yaw_path(T, clues, hints=(), toward=None):
         out[i], miss[i] = a, E[i, j]
         s = B[i][j]
         j, a = (j - s) % N_ANG, a - s * bin_
+    for row in told:
+        retell(T, E, out, miss, *row)
     return out - 2 * np.pi * np.round(out[0] / (2 * np.pi)), miss
+
+
+def retell(T, E, out, miss, t0, t1, d, n, pad=.35):
+    """レポートにある回転（向き d・n 回転）が、測った向き out に無いときだけ、行の中で一番つじつまの合う所に入れ直す（out と miss を書き換える）。
+    相手の陰や髪で肩の左右が見えない間は、反対回りの半回転と見分けがつかない。見えている前後の向きは変えず、その間の回り方だけを選び直す"""
+    bin_ = 2 * np.pi / N_ANG
+    near = np.where((T >= t0 - pad) & (T <= t1 + pad))[0]
+    if len(near) < 10:
+        return
+    v = out[near] * d
+    if float((v - np.minimum.accumulate(v)).max()) >= 2 * np.pi * .7:
+        return                                                                # その向きに回っている
+    st, best, spots = np.rint(out / bin_).astype(int), None, moved(T, out, t0, t1)
+    for sec in (.9, 1.2, 1.6, 2.0):
+        for a in np.arange(t0 - pad, t1 + pad - sec + .01, .15):
+            i, j = np.searchsorted(T, a), np.searchsorted(T, a + sec)
+            if i >= len(T) or j >= len(T) or j - i < 8 or (spots and not any(p - .5 <= a <= p and q <= a + sec <= q + .5 for p, q in spots)):
+                continue
+            now = E[np.arange(i, j + 1), st[i:j + 1] % N_ANG].sum()
+            for m in range(-4, 5):
+                end = st[j] + m * N_ANG
+                turns = (end - st[i]) * d / N_ANG
+                if turns < .7 or abs(turns - n) > .75:
+                    continue
+                got = between(T[i:j + 1], E[i:j + 1], st[i], end)
+                if got and (best is None or got[0] - now < best[0]):
+                    best = (got[0] - now, i, j, got[1], m)
+    if best:
+        _, i, j, path, m = best
+        out[i:j + 1] = path * bin_
+        out[j + 1:] += m * 2 * np.pi
+        miss[i:j + 1] = E[np.arange(i, j + 1), path % N_ANG]
+
+
+def moved(T, out, t0, t1, least=.3):
+    """行の中で、測った向きが least 回転以上動いた区間（逆に取った・途中までしか取れなかった回転のありか）"""
+    g = np.arange(T[0], T[-1], 1 / FPS)
+    r = {"t": g, "yaw": np.repeat(_smooth(np.interp(g, T, out), .05)[:, None], 2, 1)}
+    return [(q["t0"], q["t1"]) for q in turn_list(r, least) if q["by"] == "leader" and min(q["t1"], t1) - max(q["t0"], t0) >= .5 * (q["t1"] - q["t0"])]
+
+
+def between(T, E, a, b):
+    """刻み a の向きから b（積み上げた刻み）まで、手がかり E に一番合う回り方。(費用, 刻みの列)。速すぎて届かなければ None"""
+    bin_, lo = 2 * np.pi / N_ANG, min(a, b) - 3
+    k = np.arange(lo, max(a, b) + 4)
+    D, B = np.where(k == a, E[0, a % N_ANG], np.inf), np.zeros((len(T), len(k)), int)
+    for i in range(1, len(T)):
+        sec = max(T[i] - T[i - 1], 1e-3)
+        w = min(int(np.ceil(MAX_RATE * sec / bin_)), len(k) - 1)
+        c = np.full((2 * w + 1, len(k)), np.inf)
+        for q, s in enumerate(range(-w, w + 1)):
+            c[q, max(0, s):len(k) + min(0, s)] = D[max(0, -s):len(k) - max(0, s)] + .15 * (s * bin_ / sec / 6) ** 2
+        B[i] = np.argmin(c, axis=0) - w
+        D = c.min(axis=0) + E[i, k % N_ANG]
+    j = b - lo
+    if not np.isfinite(D[j]):
+        return None
+    cost, path = float(D[j]), np.zeros(len(T), int)
+    for i in range(len(T) - 1, -1, -1):
+        path[i] = k[j]
+        j -= B[i][j]
+    return cost, path
 
 
 def head_path(T, q, body, toward):
@@ -444,8 +509,8 @@ def in_front(g, T, P, x):
     return np.where((np.abs(d) > HIDDEN) & (np.abs(x[:, 1] - x[:, 0]) < .35), np.sign(d), 0)
 
 
-def track(npz, tracks, use=None, hints=None):
-    """hints = {0: [(から, まで, ±1)], 1: [...]}（0 = 男、1 = 女）"""
+def track(npz, tracks, use=None, hints=None, told=None):
+    """hints = {0: [(から, まで, ±1)], 1: [...]}（0 = 男、1 = 女）。told = {0: [(から, まで, ±1, 回転数)], 1: [...]}（レポートの回転）"""
     T, P, W, (lo, hi) = people(npz, tracks, use)
     W = upright(T, P, W)
     hints = hints or {}
@@ -474,7 +539,7 @@ def track(npz, tracks, use=None, hints=None):
     sure = np.clip(np.linalg.norm(to, axis=1) / .4, 0, 1)
     for p, sg in ((0, 1), (1, -1)):
         you = np.arctan2(sg * to[:, 0], sg * to[:, 1])
-        y, e = yaw_path(T, yaw_clues(P[:, p], edge), hints.get(p, ()), (you, sure))
+        y, e = yaw_path(T, yaw_clues(P[:, p], edge), hints.get(p, ()), (you, sure), (told or {}).get(p, ()))
         yaw.append(_smooth(np.interp(g, T, y), .05))
         head.append(_smooth(np.interp(g, T, head_path(T, P[:, p], np.interp(T, g, yaw[-1]), you)), .05))
         miss.append(_smooth(np.interp(g, T, e), .1))

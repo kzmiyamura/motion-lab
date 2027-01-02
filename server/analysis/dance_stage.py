@@ -35,8 +35,8 @@ def sheets(video, meas):
     print(f"hands: sheets={len(r)}", flush=True)
 
 
-def pass_sides(out):
-    """写真と突き合わせ済みのレポートの行から、女性が通った側 [(から, まで, "left" / "right")]"""
+def checked_rows(out):
+    """写真と突き合わせ済みのレポートの行 [(行, 終わり)]"""
     try:
         with open(os.path.join(out, "result.json"), encoding="utf-8") as f:
             rt = json.load(f).get("routine") or {}
@@ -46,7 +46,23 @@ def pass_sides(out):
     if rt.get("checked") is not True or len(mv) < 2:
         return []
     ends = [m["start"] for m in mv[1:]] + [2 * mv[-1]["start"] - mv[-2]["start"]]
-    return [(m["start"], e, m["passSide"]) for m, e in zip(mv, ends) if m.get("passSide") in ("left", "right")]
+    return list(zip(mv, ends))
+
+
+def pass_sides(out):
+    """同じ行から、女性が通った側 [(から, まで, "left" / "right")]"""
+    return [(m["start"], e, m["passSide"]) for m, e in checked_rows(out) if m.get("passSide") in ("left", "right")]
+
+
+def told_turns(out):
+    """同じ行から、回転 {0: [(から, まで, +1 左 / -1 右, 回転数)], 1: [...]}（0 = 男、1 = 女）。1 回転より小さいものは向き直りなので使わない"""
+    rows, got = checked_rows(out), {0: [], 1: []}
+    for m, end in rows:
+        t, lead = m.get("turn") or {}, m.get("leaderTurn") or {}
+        for p, q in ((1, t if t.get("by") in ("follower", "both") else {}), (0, lead or (t if t.get("by") in ("leader", "both") else {}))):
+            if q.get("direction") in ("left", "right") and (q.get("rotations") or 0) >= 1:
+                got[p].append((m["start"], end, 1 if q["direction"] == "left" else -1, float(q["rotations"])))
+    return got
 
 
 def score(meas):
@@ -58,7 +74,7 @@ def score(meas):
     if os.path.exists(hands):
         with open(hands, encoding="utf-8") as f:
             hd = json.load(f).get("hands") or None
-    s, _ = ds.score(foot, tracks, one, period, use, hd, sides=pass_sides(out))
+    s, _ = ds.score(foot, tracks, one, period, use, hd, sides=pass_sides(out), told=told_turns(out))
     s["hands3d"] = "read" if hd else "measured"
     tmp = os.path.join(out, "dance.json.tmp")
     with open(tmp, "w", encoding="utf-8") as f:

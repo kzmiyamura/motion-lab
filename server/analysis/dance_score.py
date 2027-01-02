@@ -403,8 +403,8 @@ def arms(r, hands=None, sides=()):
     return W, E, link, touch, conf
 
 
-def score(npz, tracks, count1=None, period=None, use=None, hands=None, hints=None, sides=()):
-    r = dt.track(npz, tracks, use, hints)
+def score(npz, tracks, count1=None, period=None, use=None, hands=None, hints=None, sides=(), told=None):
+    r = dt.track(npz, tracks, use, hints, told)
     W, E, link, touch, conf = arms(r, hands, sides)
     rd = lambda v, n=3: np.round(np.asarray(v, float), n).tolist()        # noqa: E731
     F, who = df.feet(r, count1, period), []
